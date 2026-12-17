@@ -2,7 +2,7 @@ import { NextResponse } from "next/server";
 import { geocode } from "@/lib/server/kakao";
 import { parcelAt, parcelsIn } from "@/lib/server/vworld";
 import { mockParcels } from "@/lib/server/mock";
-import { extent, fitView } from "@/lib/geo";
+import { FETCH_PAD, extent, fitView } from "@/lib/geo";
 import type { ParcelResponse } from "@/lib/types";
 
 export const runtime = "nodejs";
@@ -35,7 +35,8 @@ export async function GET(req: Request) {
     const target = await parcelAt(geo.x, geo.y);
     if (!target) return NextResponse.json({ error: "주소 좌표에 해당하는 필지가 없습니다." }, { status: 404 });
     const view = fitView(target.rings);
-    const [minX, minY, maxX, maxY] = extent(view, 40);
+    // 지적도만 보기에서 화면을 꽉 채우도록 도면 범위보다 넓게
+    const [minX, minY, maxX, maxY] = extent(view, FETCH_PAD);
     const parcels = await parcelsIn(minX, minY, maxX, maxY);
     if (!parcels.some((p) => p.pnu === target.pnu)) parcels.push(target);
     const body: ParcelResponse = {

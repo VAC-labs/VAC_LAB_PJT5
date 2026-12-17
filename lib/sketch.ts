@@ -1,6 +1,8 @@
 /**
- * 지적 및 건물개황도 캔버스 편집기 — 좌표는 모두 캔버스 픽셀(W×H)
- * 배경은 지적도(브이월드 벡터)만.
+ * 지적 및 건물개황도 캔버스 편집기
+ * - 도형 좌표는 "도면 좌표"(W×H, 문서 시트의 지적도 칸 = 내보내기 범위)
+ * - 화면 캔버스는 크기가 자유롭고, 도면 좌표를 가운데 맞춤(contain)으로 그림.
+ *   범위 밖 주변 필지도 그려서 지적도만 보기에서 화면이 꽉 차 보임.
  */
 import { H, W } from "./geo";
 import type { Item, Kind, Pt } from "./types";
@@ -8,36 +10,54 @@ import type { Item, Kind, Pt } from "./types";
 export interface BaseParcel {
   jibun: string;
   rings: Pt[][];
-  target?: boolean;
 }
 
+type StyleKind = Exclude<Kind, "text">;
 /** 항목별 고정 스타일 */
-export const STYLE: Record<Exclude<Kind, "text">, { color: string; width: number; alpha: number; dash?: number[] }> = {
+export const STYLE: Record<StyleKind, { color: string; width: number; alpha: number; dash?: number[] }> = {
   parcel: { color: "#ed2224", width: 2, alpha: 1 },
   road: { color: "#ffff00", width: 2, alpha: 0.8 },
   building: { color: "#1362fb", width: 2, alpha: 1 },
   extra: { color: "#1362fb", width: 2, alpha: 1, dash: [8, 5] },
+  bline: { color: "#8c8c8c", width: 1, alpha: 1, dash: [6, 4] },
+  plan: { color: "#ed2224", width: 1, alpha: 1, dash: [6, 4] },
 };
 export const TEXT_COLOR = "#3e3a39";
-export const KIND_LABEL: Record<Kind, string> = { parcel: "본건", road: "도로", building: "건물", extra: "제시외", text: "텍스트" };
+export const KIND_LABEL: Record<Kind, string> = {
+  parcel: "토지",
+  road: "도로",
+  building: "건물",
+  extra: "제시외건물",
+  bline: "건축선",
+  plan: "도시계획시설",
+  text: "텍스트",
+};
 
-export const EMPTY_MESSAGE = "왼쪽에서 토지 주소를 입력해주세요";
+const GA = "가나다라마바사아자차카타파하";
+const GIYEOK = "ㄱㄴㄷㄹㅁㅂㅅㅇㅈㅊㅋㅌㅍㅎ";
+/** 일련번호: 토지 (1)(2) / 건물 (가)(나) / 제시외 (ㄱ)(ㄴ) */
+export function serial(kind: Kind, i: number) {
+  if (kind === "parcel") return `(${i + 1})`;
+  const set = kind === "building" ? GA : kind === "extra" ? GIYEOK : "";
+  return set ? `(${set[i] ?? i + 1})` : "";
+}
 
 export class Sketch {
   ctx: CanvasRenderingContext2D;
   items: Item[] = [];
   pts: Pt[] = [];
   cursor: Pt | null = null;
-  /** 목록에서 고른 도형 (도면에 강조) */
-  selected: Item | null = null;
-  /** 도로 수정 모드: 꼭짓점·중점 손잡이 표시 */
-  editRoads = false;
-  activeRoad: Item | null = null;
-  /** 브이월드에서 받은 지적 경계(벡터) */
   base: BaseParcel[] | null = null;
-  /** 1px 당 m (축척 막대) */
+  /** 도면 1px 당 m (축척 막대) */
   mpp: number | null = null;
   roadCandidates: Item[] = [];
+  /** 목록에서 고른 도형 (도면에 강조) */
+  selected: Item | null = null;
+  /** 도로 수정 모드 */
+  editRoads = false;
+  activeRoad: Item | null = null;
+  /** 도면 좌표 → 캔버스 픽셀 */
+  private cam = { k: 1, ox: 0, oy: 0 };
 
   constructor(public canvas: HTMLCanvasElement) {
     this.ctx = canvas.getContext("2d")!;
@@ -58,7 +78,6 @@ export class Sketch {
         c.stroke();
       }
     }
-    // 지번 — 필지가 너무 작으면 생략
     c.font = "500 17px Pretendard, sans-serif";
     c.textAlign = "center";
     c.textBaseline = "middle";
@@ -69,7 +88,6 @@ export class Sketch {
       const xs = r.map((v) => v[0]), ys = r.map((v) => v[1]);
       if (Math.max(...xs) - Math.min(...xs) < 46 || Math.max(...ys) - Math.min(...ys) < 20) continue;
       const [x, y] = labelPoint(r);
-      if (x < -20 || y < -20 || x > W + 20 || y > H + 20) continue;
       if (parcels.some((o) => inside([x, y], o.pts))) continue; // 본건 안은 일련번호만
       c.fillText(p.jibun, x, y);
     }
@@ -112,7 +130,8 @@ export class Sketch {
     c.lineWidth = o.width;
     c.globalAlpha = o.alpha;
     c.lineJoin = "round";
-    if (o.kind === "extra") c.setLineDash(STYLE.extra.dash!);
+    const dash = o.kind !== "text" ? STYLE[o.kind]?.dash : undefined;
+    if (dash) c.setLineDash(dash);
     if (o.shape === "mask") {
       for (const r of o.runs || []) c.fillRect(...r);
     } else if (o.kind === "text") {
@@ -133,32 +152,36 @@ export class Sketch {
     c.restore();
   }
 
-  render(preview?: (pts: Pt[]) => Item | null) {
+  /** 그리기. target 을 주면 그 캔버스(W×H 등)에 같은 도면을 그림 (내보내기용) */
+  render(preview?: (pts: Pt[]) => Item | null, target?: HTMLCanvasElement, opts: { clean?: boolean } = {}) {
+    const cv = target ?? this.canvas;
+    const prev = this.ctx;
+    this.ctx = cv.getContext("2d")!;
     const c = this.ctx;
+    const k = Math.min(cv.width / W, cv.height / H);
+    const cam = { k, ox: (cv.width - W * k) / 2, oy: (cv.height - H * k) / 2 };
+    if (!target) this.cam = cam;
+    c.setTransform(1, 0, 0, 1, 0, 0);
     c.fillStyle = "#fff";
-    c.fillRect(0, 0, W, H);
+    c.fillRect(0, 0, cv.width, cv.height);
+    c.setTransform(k, 0, 0, k, cam.ox, cam.oy);
     if (this.base) this.cadLines();
-    else if (!this.items.length) {
-      c.fillStyle = "#9ca3af";
-      c.font = "500 30px Pretendard, sans-serif";
-      c.textAlign = "center";
-      c.textBaseline = "middle";
-      c.fillText(EMPTY_MESSAGE, W / 2, H / 2);
-    }
     for (const o of this.items) {
-      if (o === this.selected) this.highlight(o);
+      if (!opts.clean && o === this.selected) this.highlight(o);
       this.draw(o);
     }
     this.serials();
-    if (this.editRoads) this.handles();
-    if (this.pts.length && preview) {
+    if (!opts.clean && this.editRoads) this.handles(k);
+    if (!opts.clean && this.pts.length && preview) {
       const p = this.cursor ? [...this.pts, this.cursor] : this.pts;
       const item = p.length > 1 ? preview(p) : null;
       if (item) this.draw({ ...item, preview: true });
       c.fillStyle = "#1362fb";
       this.pts.forEach((v) => c.fillRect(v[0] - 4, v[1] - 4, 8, 8));
     }
-    this.scaleBar();
+    c.setTransform(1, 0, 0, 1, 0, 0);
+    this.scaleBar(cv.width, cv.height, k);
+    this.ctx = prev;
   }
 
   /** 목록에서 고른 도형 강조 */
@@ -175,31 +198,33 @@ export class Sketch {
       c.fillRect(o.pts[0][0] - 6, o.pts[0][1] - (o.font || 22) - 2, w + 12, (o.font || 22) + 12);
     } else if (o.pts.length > 1) {
       this.path(o);
-      c.fill();
+      if (o.shape !== "line") c.fill();
       c.stroke();
     }
     c.restore();
   }
 
-  /** 본건 일련번호 (1), (2)… 도형 가운데 */
+  /** 일련번호: 토지 (1) 빨강, 건물 (가)·제시외 (ㄱ) 파랑 — 도형 가운데 */
   private serials() {
     const c = this.ctx;
     c.save();
-    c.font = "700 32px Pretendard, sans-serif";
     c.textAlign = "center";
     c.textBaseline = "middle";
     c.lineJoin = "round";
-    this.items
-      .filter((o) => o.kind === "parcel")
-      .forEach((o, i) => {
-        const [x, y] = labelPoint(o.pts);
-        const t = `(${i + 1})`;
-        c.lineWidth = 5;
-        c.strokeStyle = "#fff";
-        c.strokeText(t, x, y);
-        c.fillStyle = STYLE.parcel.color;
-        c.fillText(t, x, y);
-      });
+    for (const kind of ["parcel", "building", "extra"] as const) {
+      c.font = kind === "parcel" ? "700 32px Pretendard, sans-serif" : "700 24px Pretendard, sans-serif";
+      this.items
+        .filter((o) => o.kind === kind && o.pts.length > 2)
+        .forEach((o, i) => {
+          const [x, y] = labelPoint(o.pts);
+          const t = serial(kind, i);
+          c.lineWidth = 5;
+          c.strokeStyle = "#fff";
+          c.strokeText(t, x, y);
+          c.fillStyle = STYLE[kind].color;
+          c.fillText(t, x, y);
+        });
+    }
     c.restore();
   }
 
@@ -207,13 +232,15 @@ export class Sketch {
     return this.items.filter((o) => o.kind === "road" && o.shape === "poly");
   }
 
-  /** 도로 수정 손잡이: 꼭짓점(■), 변 가운데(●) */
-  private handles() {
+  /** 도로 수정 손잡이: 꼭짓점(■), 변 가운데(●) — 화면에서 같은 크기 */
+  private handles(k: number) {
     const c = this.ctx;
+    const r = this.canvas.getBoundingClientRect();
+    const u = this.canvas.width / Math.max(1, r.width) / k;
     c.save();
     for (const o of this.roads()) {
       const active = o === this.activeRoad;
-      c.lineWidth = active ? 2.5 : 1.5;
+      c.lineWidth = (active ? 2.5 : 1.5) * u;
       c.strokeStyle = active ? "#e67700" : "#8a6d00";
       this.path(o);
       c.stroke();
@@ -221,20 +248,19 @@ export class Sketch {
         const b = o.pts[(i + 1) % o.pts.length];
         c.fillStyle = "#fff";
         c.beginPath();
-        c.arc((a[0] + b[0]) / 2, (a[1] + b[1]) / 2, 4, 0, Math.PI * 2);
+        c.arc((a[0] + b[0]) / 2, (a[1] + b[1]) / 2, 3.5 * u, 0, Math.PI * 2);
         c.fill();
         c.stroke();
       });
       for (const v of o.pts) {
         c.fillStyle = active ? "#e67700" : "#fff";
-        c.fillRect(v[0] - 5, v[1] - 5, 10, 10);
-        c.strokeRect(v[0] - 5, v[1] - 5, 10, 10);
+        c.fillRect(v[0] - 4.5 * u, v[1] - 4.5 * u, 9 * u, 9 * u);
+        c.strokeRect(v[0] - 4.5 * u, v[1] - 4.5 * u, 9 * u, 9 * u);
       }
     }
     c.restore();
   }
 
-  /** 가장 가까운 도로 꼭짓점 */
   vertexAt(p: Pt, tol: number) {
     let best: { item: Item; i: number; d: number } | null = null;
     for (const o of this.roads())
@@ -245,7 +271,6 @@ export class Sketch {
     return best as { item: Item; i: number; d: number } | null;
   }
 
-  /** 가장 가까운 변 가운데 점 → 그 자리에 꼭짓점 삽입할 위치 */
   midAt(p: Pt, tol: number) {
     for (const o of this.roads())
       for (let i = 0; i < o.pts.length; i++) {
@@ -261,44 +286,47 @@ export class Sketch {
     return null;
   }
 
-  /** 화면 1px 이 캔버스 몇 px 인지 */
+  /** 화면(CSS) 1px 이 도면 좌표 몇 px 인지 */
   unit() {
     const r = this.canvas.getBoundingClientRect();
-    return W / Math.max(1, Math.min(r.width, (r.height * W) / H));
+    return this.canvas.width / Math.max(1, r.width) / this.cam.k;
   }
 
-  /** 축척 막대 (오른쪽 아래) */
-  private scaleBar() {
+  /** 축척 막대 (캔버스 오른쪽 아래) */
+  private scaleBar(cw: number, ch: number, k: number) {
     if (!this.mpp || !this.base) return;
-    const target = 160 * this.mpp;
-    const nice = [5, 10, 20, 25, 50, 100].find((v) => v >= target * 0.6) ?? 100;
-    const px = nice / this.mpp;
     const c = this.ctx;
-    const x = W - px - 70, y = H - 22;
+    const f = Math.max(0.6, Math.min(2.5, k)); // 글씨 배율
+    const mppScreen = this.mpp / k;
+    const target = 160 * f * mppScreen;
+    const nice = [5, 10, 20, 25, 50, 100, 200].find((v) => v >= target * 0.6) ?? 200;
+    const px = nice / mppScreen;
+    const x = cw - px - 70 * f, y = ch - 22 * f;
     c.save();
     c.fillStyle = "rgba(255,255,255,.9)";
-    c.fillRect(x - 12, y - 28, px + 76, 40);
+    c.fillRect(x - 12 * f, y - 28 * f, px + 76 * f, 40 * f);
     c.strokeStyle = c.fillStyle = "#3e3a39";
-    c.lineWidth = 2;
+    c.lineWidth = 2 * f;
     c.beginPath();
-    c.moveTo(x, y - 8);
+    c.moveTo(x, y - 8 * f);
     c.lineTo(x, y);
     c.lineTo(x + px, y);
-    c.lineTo(x + px, y - 8);
+    c.lineTo(x + px, y - 8 * f);
     c.stroke();
-    c.font = "600 14px Pretendard, sans-serif";
+    c.font = `600 ${14 * f}px Pretendard, sans-serif`;
     c.textAlign = "left";
     c.textBaseline = "alphabetic";
-    c.fillText(`${nice}m`, x + px + 8, y + 1);
-    c.fillText("0", x - 3, y - 13);
+    c.fillText(`${nice}m`, x + px + 8 * f, y + 1);
+    c.fillText("0", x - 3 * f, y - 13 * f);
     c.restore();
   }
 
-  /** 화면 좌표 → 캔버스 좌표 */
+  /** 화면 좌표 → 도면 좌표 */
   point(e: { clientX: number; clientY: number }): Pt {
     const r = this.canvas.getBoundingClientRect();
-    const s = Math.min(r.width / W, r.height / H);
-    return [(e.clientX - r.left - (r.width - W * s) / 2) / s, (e.clientY - r.top - (r.height - H * s) / 2) / s];
+    const sx = this.canvas.width / Math.max(1, r.width), sy = this.canvas.height / Math.max(1, r.height);
+    const { k, ox, oy } = this.cam;
+    return [((e.clientX - r.left) * sx - ox) / k, ((e.clientY - r.top) * sy - oy) / k];
   }
 }
 
@@ -311,7 +339,7 @@ export function rotatedRect(a: Pt, b: Pt, deg: number): Pt[] {
   return [a, [a[0] + u[0] * pu, a[1] + u[1] * pu], b, [a[0] + v[0] * pv, a[1] + v[1] * pv]];
 }
 
-/** 다각형의 가장 긴 변 방향(도, -90~90) — 본건 방향 맞추기용 */
+/** 다각형의 가장 긴 변 방향(도, -90~90) */
 export function mainAngle(r: Pt[]): number {
   let best = 0, len = 0;
   for (let i = 0; i < r.length; i++) {
@@ -344,13 +372,4 @@ export function labelPoint(r: Pt[]): Pt {
   }
   if (Math.abs(a) < 1e-6) return r[0];
   return [cx / (3 * a), cy / (3 * a)];
-}
-
-export function loadImage(src: string) {
-  return new Promise<HTMLImageElement>((resolve, reject) => {
-    const im = new Image();
-    im.onload = () => resolve(im);
-    im.onerror = () => reject(new Error("이미지를 불러오지 못했습니다."));
-    im.src = src;
-  });
 }

@@ -10,7 +10,7 @@ export interface ParcelResponse {
   demo?: boolean;
 }
 
-export type Kind = "parcel" | "road" | "building" | "extra" | "text";
+export type Kind = "parcel" | "road" | "building" | "extra" | "bline" | "plan" | "text";
 export type Shape = "poly" | "rect" | "line" | "mask";
 export type Pt = [number, number];
 
@@ -36,4 +36,6 @@ export interface Item {
   /** 건물·제시외: 그릴 때 고른 옵션 (목록 표시용) */
   form?: "rect" | "poly";
   angle?: number;
+  /** 사각형: 처음 클릭한 대각선 두 점 (각도 수정 시 다시 계산) */
+  src?: Pt[];
 }
