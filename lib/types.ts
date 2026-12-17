@@ -33,6 +33,8 @@ export interface Item {
   /** 본건: 경위도 경계 (여러 필지 추가 시 축척 재계산용), 표시 주소 */
   geo?: [number, number][][];
   label?: string;
+  /** 본건: 전체 지번 주소 (소재지 칸 자동 입력용) */
+  full?: string;
   /** 건물·제시외: 그릴 때 고른 옵션 (목록 표시용) */
   form?: "rect" | "poly";
   angle?: number;

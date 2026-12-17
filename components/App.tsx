@@ -26,6 +26,15 @@ const TEXT_COLORS: [string, string][] = [
   ["#16a34a", "초록색"],
 ];
 
+/** 시·도 약칭 → 정식 명칭 (소재지 표기) */
+const SIDO: Record<string, string> = {
+  서울: "서울특별시", 부산: "부산광역시", 대구: "대구광역시", 인천: "인천광역시", 광주: "광주광역시", 대전: "대전광역시",
+  울산: "울산광역시", 세종특별자치시: "세종특별자치시", 세종: "세종특별자치시", 경기: "경기도", 강원특별자치도: "강원특별자치도", 강원: "강원특별자치도",
+  충북: "충청북도", 충남: "충청남도", 전북특별자치도: "전북특별자치도", 전북: "전북특별자치도", 전남: "전라남도",
+  경북: "경상북도", 경남: "경상남도", 제주특별자치도: "제주특별자치도", 제주: "제주특별자치도",
+};
+const fullSido = (addr: string) => addr.replace(/^(\S+)/, (m) => SIDO[m] ?? m);
+
 const LEGENDS: LegendKey[][] = [
   ["parcel", "building", "extra"],
   ["road", "bline", "plan"],
@@ -162,6 +171,9 @@ export default function App() {
   // 오른쪽: 지적도만 보기 / 문서형식
   const [docView, setDocView] = useState(false);
   const [memo, setMemo] = useState("");
+  // A4 양식: 문서번호, 소재지
+  const [docNo, setDocNo] = useState("");
+  const [loc, setLoc] = useState("");
 
   const toItem = useRef<(pts: Pt[], done?: boolean) => Item | null>(() => null);
   toItem.current = (pts, done) => {
@@ -244,6 +256,15 @@ export default function App() {
     prevAuto.current = next;
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [summaryKey]);
+
+  /* 소재지: 첫 토지의 전체 주소(+ 외 n필지)를 자동으로. 사용자가 고친 뒤에는 그대로 둠 */
+  const autoLoc = parcels.length ? `${fullSido(parcels[0].full || parcels[0].label || "")}${parcels.length > 1 ? ` 외 ${parcels.length - 1}필지` : ""}` : "";
+  const prevLoc = useRef("");
+  useEffect(() => {
+    const prev = prevLoc.current;
+    setLoc((l) => (l === prev || !l.trim() ? autoLoc : l));
+    prevLoc.current = autoLoc;
+  }, [autoLoc]);
 
   /** 수정 끝내기 (revert = 수정 전으로 되돌리기) */
   const endEdit = (revert = false) => {
@@ -350,6 +371,7 @@ export default function App() {
       pts: mainRing(pending.rings).map(([lon, lat]) => project(view, lon, lat)),
       geo: pending.rings,
       label: pending.short || pending.address,
+      full: pending.address,
       source: pending.pnu,
     };
     const firstOther = s.items.findIndex((o) => o.kind !== "road" && o.kind !== "parcel");
@@ -573,6 +595,8 @@ export default function App() {
       address,
       memo,
       legend,
+      docNo,
+      loc,
       items: s.items.map((o) => ({ ...o, preview: undefined })),
     };
     try {
@@ -604,6 +628,9 @@ export default function App() {
     s.mpp = p.view?.mpp ?? null;
     setAddress(p.address || "");
     setMemo(p.memo || "");
+    setDocNo(p.docNo || "");
+    prevLoc.current = "\u0000"; // 저장된 소재지를 그대로 쓰도록
+    setLoc(p.loc || "");
     prevAuto.current = Object.fromEntries(summaryLines(s.items).map((l) => [l.split(" :")[0], l]));
     setLegend((p.legend || []) as LegendKey[]);
     setPending(null);
@@ -627,7 +654,7 @@ export default function App() {
     if (!f || !s) return;
     try {
       const d = JSON.parse(await f.text());
-      await openProject({ id: `${Date.now()}`, name: f.name, savedAt: Date.now(), view: d.view ?? null, address: d.address || "", memo: d.memo || "", legend: d.legend || [], items: d.items || [] });
+      await openProject({ id: `${Date.now()}`, name: f.name, savedAt: Date.now(), view: d.view ?? null, address: d.address || "", memo: d.memo || "", legend: d.legend || [], items: d.items || [], docNo: d.docNo, loc: d.loc });
       currentId.current = null;
       if (!d.view && d.base) (s.base = d.base), (s.mpp = d.mpp || null), render();
     } catch {
@@ -643,7 +670,7 @@ export default function App() {
     off.width = W * 2;
     off.height = H * 2;
     s.render(undefined, off, { clean: true });
-    const out = renderSheet(off, [], memo, legend);
+    const out = renderSheet(off, { memo, legend, docNo, loc });
     saveFile(out.toDataURL("image/png"), `지적및건물개황도_${safeName(parcels[0]?.label || "도면")}.png`);
   };
 
@@ -1050,7 +1077,15 @@ export default function App() {
               {docView ? "지적도만 보기" : "문서형식으로 보기"}
             </button>
           )}
-          <div className="a4" id="sheet">
+          <div className="page" id="sheet">
+            <input className="doc-no" value={docNo} onChange={(e) => setDocNo(e.target.value)} placeholder="문서번호 (예: VM0-2612-041A)" aria-label="문서번호" />
+            <h2 className="page-title">지적 및 건물개황도</h2>
+            <div className="page-bar top" />
+            <div className="loc">
+              <div className="loc-k">소 재 지</div>
+              <input className="loc-v" value={loc} onChange={(e) => setLoc(e.target.value)} placeholder="소재지를 입력하세요" aria-label="소재지" />
+            </div>
+            <div className="a4">
             <div className="a4-row r-north">
               <NorthArrow />
             </div>
@@ -1085,6 +1120,8 @@ export default function App() {
                 </div>
               </div>
             </div>
+            </div>
+            <div className="page-bar bottom" />
           </div>
           {docView && (
             <div className="sheet-actions">

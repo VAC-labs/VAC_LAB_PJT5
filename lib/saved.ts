@@ -11,6 +11,8 @@ export interface SavedSketch {
   memo: string;
   legend: string[];
   items: Item[];
+  docNo?: string;
+  loc?: string;
 }
 
 const KEY = "vac-lab-cadastral-sketches";
