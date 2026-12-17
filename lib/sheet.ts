@@ -13,6 +13,8 @@ const LIGHT = "#dddddd";
 /** 가운데 박스와 그 안의 행 (단위 u) */
 const BOX = { x: 77, y: 258, w: 638, h: 720 };
 const ROWS = [10, 50, 25, 10];
+/** 세 번째 행 글씨 (13 + 1pt) */
+const TEXT_PX = 14.33;
 
 /** 세 번째 행에 자동으로 들어가는 줄: 토지·건물·제시외건물 */
 export function summaryLines(items: Item[]) {
@@ -120,10 +122,10 @@ export function renderBox(map: HTMLCanvasElement, o: { memo: string; legend: Leg
     // 행 여백 25·55 + 글상자 안쪽 14·8 (화면과 같음)
     const x = bx + u(55) + u(8), y = ys[2] + u(25) + u(14), w = bw - u(110) - u(16), h = ys[3] - ys[2] - u(50) - u(28);
     g.fillStyle = "#222";
-    g.font = `400 ${u(13)}px ${FONT}`;
+    g.font = `400 ${u(TEXT_PX)}px ${FONT}`;
     g.textAlign = "left";
     g.textBaseline = "top";
-    const lh = u(13) * 1.6;
+    const lh = u(TEXT_PX) * 1.6;
     const lines = o.memo ? wrap(g, o.memo, w) : [];
     lines.slice(0, Math.floor(h / lh)).forEach((l, i) => g.fillText(l, x, y + i * lh));
   }

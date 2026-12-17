@@ -294,6 +294,17 @@ export default function App() {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [summaryKey]);
 
+  /* 범례 자동 선택: 그 종류의 요소가 처음 생기면 범례에 추가 (사용자가 끌 수 있음) */
+  const presentKinds = LEGENDS.flat().filter((k) => items.some((o) => o.kind === k));
+  const presentKey = presentKinds.join(",");
+  const prevPresent = useRef<string[]>([]);
+  useEffect(() => {
+    const added = presentKinds.filter((k) => !prevPresent.current.includes(k));
+    prevPresent.current = presentKinds;
+    if (added.length) setLegend((l) => [...l, ...added.filter((k) => !l.includes(k))]);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [presentKey]);
+
   /* 소재지 (수정 불가): 첫 토지의 전체 주소(시·도 정식 명칭) + 외 n필지 */
   const loc = parcels.length ? `${fullSido(parcels[0].full || parcels[0].label || "")}${parcels.length > 1 ? ` 외 ${parcels.length - 1}필지` : ""}` : "";
 
@@ -676,6 +687,7 @@ export default function App() {
     );
     prevAuto.current = Object.fromEntries(summaryLines(s.items).map((l) => [l.split(" :")[0], l]));
     setLegend((p.legend || []) as LegendKey[]);
+    prevPresent.current = LEGENDS.flat().filter((k) => p.items.some((o) => o.kind === k));
     setPending(null);
     setStatus({ text: "" });
     setSavedOpen(false);

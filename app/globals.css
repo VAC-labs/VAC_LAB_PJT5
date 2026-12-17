@@ -475,3 +475,11 @@ a.drawer-item:hover .drawer-arrow { color: var(--blue); transform: translateX(3p
   .memo-print { padding: calc(14 * var(--u)) calc(8 * var(--u)); }
 }
 .extra-box.lay-none { grid-template-rows: minmax(0, 1fr); }
+
+/* ── 11차 ── */
+.loc-k { font-weight: 800; font-size: calc(15.67 * var(--u)); }
+.loc-v { font-size: calc(15.67 * var(--u)); }
+.text-box textarea, .memo-print { font-size: calc(14.33 * var(--u)) !important; }
+.extra-box.lay-1x2, .extra-box.lay-2x2 { padding: calc(20 * var(--u)); gap: calc(12 * var(--u)); }
+.extra-box .cell { border: 0 !important; padding: 0; }
+.cell-text textarea, .cell-print { font-size: calc(14.33 * var(--u)) !important; line-height: 1.6 !important; text-align: left !important; color: #222; padding: calc(8 * var(--u)) calc(8 * var(--u)) !important; }
