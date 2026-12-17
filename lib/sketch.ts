@@ -286,6 +286,39 @@ export class Sketch {
     return null;
   }
 
+  /** 텍스트가 차지하는 영역 (도면 좌표) */
+  textBox(o: Item) {
+    const c = this.ctx;
+    c.save();
+    c.font = `600 ${o.font}px Pretendard, sans-serif`;
+    const w = c.measureText(o.text || "").width;
+    c.restore();
+    const f = o.font || 22;
+    return { x: o.pts[0][0], y: o.pts[0][1] - f, w, h: f * 1.25 };
+  }
+
+  /** 끌어서 옮길 수 있는 항목(건물·제시외·선·텍스트) 중 맨 위 */
+  hitItem(p: Pt, tol: number): Item | null {
+    for (let i = this.items.length - 1; i >= 0; i--) {
+      const o = this.items[i];
+      if (o.kind === "text") {
+        const b = this.textBox(o);
+        if (p[0] >= b.x - tol && p[0] <= b.x + b.w + tol && p[1] >= b.y - tol && p[1] <= b.y + b.h + tol) return o;
+      } else if ((o.kind === "building" || o.kind === "extra") && o.pts.length > 2) {
+        if (inside(p, o.pts) || nearPath(p, o.pts, tol, true)) return o;
+      } else if (o.kind === "bline" || o.kind === "plan") {
+        if (nearPath(p, o.pts, tol, false)) return o;
+      }
+    }
+    return null;
+  }
+
+  /** 항목 옮기기 */
+  translate(o: Item, dx: number, dy: number) {
+    o.pts = o.pts.map(([x, y]) => [x + dx, y + dy] as Pt);
+    if (o.src) o.src = o.src.map(([x, y]) => [x + dx, y + dy] as Pt);
+  }
+
   /** 화면(CSS) 1px 이 도면 좌표 몇 px 인지 */
   unit() {
     const r = this.canvas.getBoundingClientRect();
@@ -350,6 +383,30 @@ export function mainAngle(r: Pt[]): number {
   while (best > 90) best -= 180;
   while (best <= -90) best += 180;
   return Math.round(best);
+}
+
+/** 점이 선(또는 닫힌 경계)에서 tol 이내인지 */
+export function nearPath(p: Pt, pts: Pt[], tol: number, closed: boolean) {
+  const n = closed ? pts.length : pts.length - 1;
+  for (let i = 0; i < n; i++) {
+    const a = pts[i], b = pts[(i + 1) % pts.length];
+    const dx = b[0] - a[0], dy = b[1] - a[1];
+    const t = Math.max(0, Math.min(1, ((p[0] - a[0]) * dx + (p[1] - a[1]) * dy) / (dx * dx + dy * dy || 1)));
+    if (Math.hypot(p[0] - (a[0] + t * dx), p[1] - (a[1] + t * dy)) <= tol) return true;
+  }
+  return false;
+}
+
+/** 각도 θ 기준으로 도형을 감싸는 사각형의 대각선 두 점 (다각형 → 사각형 변환용) */
+export function orientedBox(pts: Pt[], deg: number): [Pt, Pt] {
+  const t = (deg * Math.PI) / 180;
+  const u: Pt = [Math.cos(t), Math.sin(t)], v: Pt = [-Math.sin(t), Math.cos(t)];
+  const us = pts.map((p) => p[0] * u[0] + p[1] * u[1]), vs = pts.map((p) => p[0] * v[0] + p[1] * v[1]);
+  const u0 = Math.min(...us), u1 = Math.max(...us), v0 = Math.min(...vs), v1 = Math.max(...vs);
+  return [
+    [u[0] * u0 + v[0] * v0, u[1] * u0 + v[1] * v0],
+    [u[0] * u1 + v[0] * v1, u[1] * u1 + v[1] * v1],
+  ];
 }
 
 export function inside(p: Pt, r: Pt[]) {

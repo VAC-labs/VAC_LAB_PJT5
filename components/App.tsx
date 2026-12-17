@@ -5,8 +5,9 @@ import Logo from "./Logo";
 import MenuDrawer from "./MenuDrawer";
 import { HEADER_NOTE } from "@/lib/menu";
 import { FETCH_PAD, H, W, extent, fitView, project, remap, type View } from "@/lib/geo";
-import { KIND_LABEL, STYLE, Sketch, TEXT_COLOR, mainAngle, rotatedRect, serial } from "@/lib/sketch";
+import { KIND_LABEL, STYLE, Sketch, TEXT_COLOR, orientedBox, rotatedRect, serial } from "@/lib/sketch";
 import { renderSheet, summaryLines, type LegendKey } from "@/lib/sheet";
+import { savedSketches, sketchName, writeSketches, type SavedSketch } from "@/lib/saved";
 import type { Item, ParcelResponse, Pt } from "@/lib/types";
 
 type Msg = { text: string; error?: boolean };
@@ -30,6 +31,32 @@ function saveFile(href: string, name: string) {
 }
 
 const safeName = (t: string) => t.replace(/[^\p{L}\p{N} ._-]/gu, "").trim();
+const clone = <T,>(v: T): T => JSON.parse(JSON.stringify(v));
+
+const AUTO_ORDER = ["토지", "건물", "제시외건물"];
+
+/** 자동 줄 갱신: 이전 자동 줄과 같으면 바꾸고, 없으면 맨 위 순서대로 넣고, 사용자가 고친 줄은 그대로 */
+function mergeSummary(memo: string, prev: Record<string, string>, next: Record<string, string>) {
+  let lines = memo ? memo.split("\n") : [];
+  for (const key of AUTO_ORDER) {
+    const was = prev[key], now = next[key];
+    const at = was !== undefined ? lines.indexOf(was) : -1;
+    if (at >= 0) {
+      if (now === undefined) lines.splice(at, 1);
+      else lines[at] = now;
+    } else if (now !== undefined && !lines.some((l) => l.startsWith(`${key} :`))) {
+      // 앞선 자동 줄들 바로 다음에 넣기
+      let pos = 0;
+      for (const k of AUTO_ORDER.slice(0, AUTO_ORDER.indexOf(key))) {
+        const i = lines.findIndex((l) => l.startsWith(`${k} :`));
+        if (i >= 0) pos = i + 1;
+      }
+      lines.splice(pos, 0, now);
+    }
+  }
+  lines = lines.filter((l, i) => !(l === "" && i === lines.length - 1 && lines.length === 1));
+  return lines.join("\n");
+}
 
 /** 경계가 여러 개인 필지는 가장 큰 경계 하나로 */
 function mainRing(rings: LonLat[][]) {
@@ -50,6 +77,16 @@ const Plus = () => (
 const Check = () => (
   <svg width="16" height="16" viewBox="0 0 24 24" aria-hidden="true">
     <path d="M5 12.5l4.5 4.5L19 7.5" stroke="currentColor" strokeWidth="2.2" fill="none" strokeLinecap="round" strokeLinejoin="round" />
+  </svg>
+);
+const Pencil = () => (
+  <svg width="12" height="12" viewBox="0 0 24 24" aria-hidden="true">
+    <path d="M4 20h4L19 9l-4-4L4 16v4zM13.5 6.5l4 4" stroke="currentColor" strokeWidth="2" fill="none" strokeLinejoin="round" />
+  </svg>
+);
+const Cross = () => (
+  <svg width="11" height="11" viewBox="0 0 24 24" aria-hidden="true">
+    <path d="M6 6l12 12M18 6L6 18" stroke="currentColor" strokeWidth="2.4" strokeLinecap="round" />
   </svg>
 );
 
@@ -85,14 +122,20 @@ export default function App() {
   const [address, setAddress] = useState("");
   const [busy, setBusy] = useState(false);
   const [status, setStatus] = useState<Msg>({ text: "" });
-  const [loadMenu, setLoadMenu] = useState(false);
   const [demo, setDemo] = useState(false);
   /** 조회했지만 아직 [+] 전인 필지 */
   const [pending, setPending] = useState<{ pnu: string; rings: LonLat[][]; address: string; short: string } | null>(null);
 
+  // 저장한 도면 (햄버거)
+  const [savedOpen, setSavedOpen] = useState(false);
+  const [projects, setProjects] = useState<SavedSketch[]>([]);
+  const currentId = useRef<string | null>(null);
+  const [toast, setToast] = useState("");
+
   const [mode, setMode] = useState<Mode>("none");
-  /** 목록에서 [수정] 중인 항목 */
+  /** 목록에서 [수정] 중인 항목과 수정 전 모습 (취소 시 되돌림) */
   const [editing, setEditing] = useState<Item | null>(null);
+  const snapshot = useRef<Item | null>(null);
   const [roadHelp, setRoadHelp] = useState(false);
 
   // 건물 표시
@@ -151,9 +194,24 @@ export default function App() {
     return () => ro.disconnect();
   }, [render, sizeCanvas]);
 
-  useEffect(render, [bkind, form, fill, angle, lkind, mode, render]);
-
   const s = sk.current;
+
+  /* ── [수정] 중에는 입력값을 바로 도면에 반영 ── */
+  useEffect(() => {
+    const o = editing;
+    if (!s || !o) return render();
+    if (o.kind === "building" || o.kind === "extra") {
+      Object.assign(o, { kind: bkind, ...styleOf(bkind), fill });
+      if (form === "rect") {
+        if (o.form !== "rect" || !o.src) o.src = orientedBox(o.pts, angle);
+        Object.assign(o, { form: "rect", angle, pts: rotatedRect(o.src[0], o.src[1], angle) });
+      } else if (o.form === "rect") Object.assign(o, { form: "poly", angle: undefined });
+    } else if (o.kind === "bline" || o.kind === "plan") Object.assign(o, { kind: lkind, ...styleOf(lkind) });
+    else if (o.kind === "text" && label.trim()) Object.assign(o, { text: label.trim(), font });
+    render();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [bkind, form, fill, angle, lkind, label, font, mode, editing, render]);
+
   const items = s?.items ?? [];
   const parcels = items.filter((o) => o.kind === "parcel");
   const buildings = items.filter((o) => o.kind === "building" || o.kind === "extra");
@@ -161,6 +219,31 @@ export default function App() {
   const texts = items.filter((o) => o.kind === "text");
   const hasMap = !!s?.base || items.length > 0;
   const summary = summaryLines(items);
+  const summaryKey = summary.join("\n");
+
+  /* 세 번째 행: 토지·건물·제시외건물 줄을 텍스트박스에 자동으로 넣음.
+     사용자가 그 줄을 직접 고쳤으면 그 줄은 사용자 것으로 두고 건드리지 않음 */
+  const prevAuto = useRef<Record<string, string>>({});
+  useEffect(() => {
+    const next: Record<string, string> = {};
+    for (const l of summary) next[l.split(" :")[0]] = l;
+    setMemo((m) => mergeSummary(m, prevAuto.current, next));
+    prevAuto.current = next;
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [summaryKey]);
+
+  /** 수정 끝내기 (revert = 수정 전으로 되돌리기) */
+  const endEdit = (revert = false) => {
+    if (!s) return;
+    if (revert && editing && snapshot.current) {
+      for (const k of Object.keys(editing) as (keyof Item)[]) delete editing[k];
+      Object.assign(editing, snapshot.current);
+    }
+    snapshot.current = null;
+    setEditing(null);
+    s.selected = null;
+    render();
+  };
 
   const setModeSafe = (m: Mode) => {
     if (!s) return;
@@ -168,11 +251,33 @@ export default function App() {
     s.cursor = null;
     s.editRoads = m === "roads";
     if (m !== "roads") s.activeRoad = null;
-    if (m !== "none") setEditing(null);
+    if (m !== "none" && editing) endEdit();
     setMode(m);
   };
 
   /* ── 화면 범위 바꾸기: 기존 도형은 같은 땅 위치에 남도록 옮김 ── */
+  const loadBase = async (nv: View) => {
+    if (!s) return;
+    try {
+      const res = await fetch("/api/parcels?" + new URLSearchParams({ bbox: extent(nv, FETCH_PAD).join(",") }));
+      const data = await res.json();
+      if (!res.ok) throw new Error(data.error);
+      setBase(nv, data.parcels);
+    } catch (e) {
+      setStatus({ text: `주변 필지를 받지 못했습니다: ${e instanceof Error ? e.message : e}`, error: true });
+    }
+  };
+
+  const setBase = (nv: View, list: ParcelResponse["parcels"]) => {
+    if (!s) return;
+    const proj = (r: LonLat[]) => r.map(([lon, lat]) => project(nv, lon, lat));
+    s.base = list.map((p) => ({ jibun: p.jibun, rings: p.rings.map(proj) }));
+    s.roadCandidates = list
+      .filter((p) => /도$/.test(p.jibun.trim()))
+      .flatMap((p) => p.rings.map((r) => ({ kind: "road" as const, shape: "poly" as const, ...styleOf("road"), pts: proj(r), source: "공부상 도로" })));
+    render();
+  };
+
   const applyView = async (nv: View, around?: ParcelResponse["parcels"]) => {
     if (!s) return;
     const old = viewRef.current;
@@ -188,25 +293,8 @@ export default function App() {
     viewRef.current = nv;
     s.mpp = nv.mpp;
     s.pts = [];
-    let list = around;
-    if (!list) {
-      try {
-        const res = await fetch("/api/parcels?" + new URLSearchParams({ bbox: extent(nv, FETCH_PAD).join(",") }));
-        const data = await res.json();
-        if (!res.ok) throw new Error(data.error);
-        list = data.parcels;
-      } catch (e) {
-        setStatus({ text: `주변 필지를 다시 받지 못했습니다: ${e instanceof Error ? e.message : e}`, error: true });
-      }
-    }
-    if (list) {
-      const proj = (r: LonLat[]) => r.map(([lon, lat]) => project(nv, lon, lat));
-      s.base = list.map((p) => ({ jibun: p.jibun, rings: p.rings.map(proj) }));
-      s.roadCandidates = list
-        .filter((p) => /도$/.test(p.jibun.trim()))
-        .flatMap((p) => p.rings.map((r) => ({ kind: "road" as const, shape: "poly" as const, ...styleOf("road"), pts: proj(r), source: "공부상 도로" })));
-    }
-    render();
+    if (around) setBase(nv, around);
+    else await loadBase(nv);
   };
 
   /* ── 본건 표시: 주소 조회 → [+] ── */
@@ -223,7 +311,6 @@ export default function App() {
       setDemo(!!data.demo);
       setAddress(data.address);
       setPending({ pnu: data.target.pnu, rings: data.target.rings, address: data.address, short: data.short });
-      // 아직 토지가 없으면 조회한 필지 주변을 바로 보여 줌
       if (!s.items.some((o) => o.kind === "parcel")) await applyView(fitView(data.target.rings), data.parcels);
       if (data.demo) setStatus({ text: "API 키가 없어 예시 필지를 표시했습니다 (실제 지적자료 아님)." });
     } catch (e) {
@@ -252,10 +339,8 @@ export default function App() {
       label: pending.short || pending.address,
       source: pending.pnu,
     };
-    // 토지는 도로 위, 건물 아래에 그려지도록
     const firstOther = s.items.findIndex((o) => o.kind !== "road" && o.kind !== "parcel");
     s.items.splice(firstOther < 0 ? s.items.length : firstOther, 0, item);
-    if (!s.items.some((o) => o.kind === "parcel" && o !== item)) setAngle(mainAngle(item.pts));
     setPending(null);
     render();
   };
@@ -263,57 +348,36 @@ export default function App() {
   /* ── 목록 공통: 선택·수정·삭제 ── */
   const remove = (o: Item) => {
     if (!s) return;
+    if (editing === o) endEdit();
     s.items = s.items.filter((x) => x !== o);
     if (s.selected === o) s.selected = null;
-    if (editing === o) setEditing(null);
     render();
   };
 
   const select = (o: Item) => {
-    if (!s) return;
+    if (!s || editing) return;
     s.selected = s.selected === o ? null : o;
     render();
   };
 
   const startEdit = (o: Item) => {
     if (!s) return;
-    if (editing === o) {
-      setEditing(null);
-      s.selected = null;
-      render();
-      return;
-    }
+    if (editing === o) return endEdit(true);
+    if (editing) endEdit();
     setModeSafe("none");
-    setEditing(o);
-    s.selected = o;
+    snapshot.current = clone(o);
     if (o.kind === "building" || o.kind === "extra") {
       setBkind(o.kind);
-      setForm(o.form ?? "poly");
+      setForm(o.form === "rect" ? "rect" : "poly");
       setFill(o.fill ?? "none");
-      if (o.form === "rect") setAngle(o.angle ?? 0);
+      setAngle(o.angle ?? 0);
     } else if (o.kind === "bline" || o.kind === "plan") setLkind(o.kind);
     else if (o.kind === "text") {
       setLabel(o.text || "");
       setFont(o.font || 22);
     }
-    render();
-  };
-
-  /** [수정] 후 입력칸 값으로 반영 */
-  const applyEdit = () => {
-    const o = editing;
-    if (!s || !o) return;
-    if (o.kind === "building" || o.kind === "extra") {
-      Object.assign(o, { kind: bkind, ...styleOf(bkind), fill });
-      if (o.form === "rect" && o.src) Object.assign(o, { angle, pts: rotatedRect(o.src[0], o.src[1], angle) });
-    } else if (o.kind === "bline" || o.kind === "plan") Object.assign(o, { kind: lkind, ...styleOf(lkind) });
-    else if (o.kind === "text") {
-      if (!label.trim()) return alert("텍스트 내용을 입력해주세요.");
-      Object.assign(o, { text: label.trim(), font });
-    }
-    setEditing(null);
-    s.selected = null;
-    render();
+    setEditing(o);
+    s.selected = o;
   };
 
   const isEditing = (kinds: Item["kind"][]) => !!editing && kinds.includes(editing.kind);
@@ -333,7 +397,7 @@ export default function App() {
     setModeSafe(mode === "roads" ? "none" : "roads");
   };
 
-  /* ── 그리기 ── */
+  /* ── 그리기: 모든 완료는 Enter ── */
   const finish = () => {
     if (!s || (mode !== "draw" && mode !== "line")) return;
     const min = mode === "line" ? 2 : form === "poly" ? 3 : 2;
@@ -354,43 +418,62 @@ export default function App() {
     if (s.pts.length) s.pts.pop();
     else {
       const o = s.items.pop();
+      if (o === editing) endEdit();
       if (o === s.selected) s.selected = null;
-      if (o === editing) setEditing(null);
     }
     render();
   };
 
-  const drag = useRef<{ item: Item; i: number } | null>(null);
+  /** 끌기: 도로 꼭짓점(도로 수정 중) 또는 건물·선·텍스트 옮기기 */
+  const drag = useRef<{ kind: "vertex"; item: Item; i: number } | { kind: "move"; item: Item; last: Pt; moved: boolean } | null>(null);
 
   const onMouseDown = (e: React.MouseEvent) => {
-    if (!s || mode !== "roads") return;
+    if (!s) return;
     const p = s.point(e);
     const tol = 9 * s.unit();
-    const v = s.vertexAt(p, tol);
-    if (v) {
-      drag.current = { item: v.item, i: v.i };
-      s.activeRoad = v.item;
-    } else {
-      const m = s.midAt(p, tol);
-      if (m) {
-        m.item.pts.splice(m.i, 0, p);
-        drag.current = { item: m.item, i: m.i };
-        s.activeRoad = m.item;
-      } else s.activeRoad = s.roadAt(p);
+    if (mode === "roads") {
+      const v = s.vertexAt(p, tol);
+      if (v) {
+        drag.current = { kind: "vertex", item: v.item, i: v.i };
+        s.activeRoad = v.item;
+      } else {
+        const m = s.midAt(p, tol);
+        if (m) {
+          m.item.pts.splice(m.i, 0, p);
+          drag.current = { kind: "vertex", item: m.item, i: m.i };
+          s.activeRoad = m.item;
+        } else s.activeRoad = s.roadAt(p);
+      }
+      render();
+      return;
     }
+    if (mode !== "none") return;
+    const hit = s.hitItem(p, 6 * s.unit());
+    if (editing && hit !== editing) return; // 수정 중에는 그 항목만
+    if (hit) {
+      drag.current = { kind: "move", item: hit, last: p, moved: false };
+      s.selected = hit;
+    } else if (!editing) s.selected = null;
     render();
   };
 
   const onMouseMove = (e: React.MouseEvent) => {
     if (!s) return;
     const p = s.point(e);
-    if (mode === "roads") {
-      if (drag.current) {
-        drag.current.item.pts[drag.current.i] = p;
-        s.render();
-      }
+    const d = drag.current;
+    if (d?.kind === "vertex") {
+      d.item.pts[d.i] = p;
+      s.render();
       return;
     }
+    if (d?.kind === "move") {
+      s.translate(d.item, p[0] - d.last[0], p[1] - d.last[1]);
+      d.last = p;
+      d.moved = true;
+      s.render();
+      return;
+    }
+    if (mode === "roads" || mode === "none") return;
     s.cursor = p;
     if (s.pts.length) s.render((pts) => toItem.current(pts));
   };
@@ -401,7 +484,6 @@ export default function App() {
 
   const onClick = (e: React.MouseEvent) => {
     if (!s || mode === "roads" || mode === "none") return;
-    if (e.detail > 1) return;
     const p = s.point(e);
     if (mode === "text") {
       s.items.push({ kind: "text", shape: "poly", color: TEXT_COLOR, width: 1, alpha: 1, pts: [p], text: label.trim(), font });
@@ -409,44 +491,43 @@ export default function App() {
       render();
       return;
     }
-    if (mode === "draw" && form === "poly" && s.pts.length >= 3 && Math.hypot(p[0] - s.pts[0][0], p[1] - s.pts[0][1]) < 10 * s.unit()) return finish();
     s.pts.push(p);
     if (mode === "draw" && form === "rect" && s.pts.length === 2) finish();
     else render();
   };
 
+  // 도로 수정 중 꼭짓점 더블클릭 = 꼭짓점 삭제 (그리기 완료는 Enter)
   const onDoubleClick = (e: React.MouseEvent) => {
-    if (!s) return;
-    if (mode === "roads") {
-      const v = s.vertexAt(s.point(e), 9 * s.unit());
-      if (v && v.item.pts.length > 3) v.item.pts.splice(v.i, 1);
-      render();
-      return;
-    }
-    finish();
+    if (!s || mode !== "roads") return;
+    const v = s.vertexAt(s.point(e), 9 * s.unit());
+    if (v && v.item.pts.length > 3) v.item.pts.splice(v.i, 1);
+    render();
   };
 
-  // 메뉴·도움말 바깥 클릭 시 닫기
+  // 도움말 바깥 클릭 시 닫기
   useEffect(() => {
-    if (!loadMenu && !roadHelp) return;
+    if (!roadHelp) return;
     const close = (e: MouseEvent) => {
-      const t = e.target as HTMLElement;
-      if (!t.closest(".hamburger-wrap")) setLoadMenu(false);
-      if (!t.closest(".help-wrap")) setRoadHelp(false);
+      if (!(e.target as HTMLElement).closest(".help-wrap")) setRoadHelp(false);
     };
     document.addEventListener("mousedown", close);
     return () => document.removeEventListener("mousedown", close);
-  }, [loadMenu, roadHelp]);
+  }, [roadHelp]);
 
-  // Enter = 완료, Esc = 취소, Delete = 고른 도로 삭제, Ctrl+Z = 실행 취소
+  // Enter = 완료(그리기·수정·도로 수정), Esc = 취소, Delete = 고른 도로 삭제, Ctrl+Z = 실행 취소
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
       const t = e.target as HTMLElement;
-      if (/INPUT|TEXTAREA|SELECT/.test(t.tagName)) return;
-      if (e.key === "Enter") finish();
-      else if (e.key === "Escape") {
+      const typing = /INPUT|TEXTAREA|SELECT/.test(t.tagName);
+      if (e.key === "Enter" && !(t.tagName === "TEXTAREA")) {
+        if (mode === "draw" || mode === "line") return (e.preventDefault(), finish());
+        if (mode === "roads") return (e.preventDefault(), setModeSafe("none"));
+        if (editing) return (e.preventDefault(), endEdit());
+      }
+      if (typing) return;
+      if (e.key === "Escape") {
+        if (editing) endEdit(true);
         setModeSafe("none");
-        setEditing(null);
       } else if ((e.key === "Delete" || e.key === "Backspace") && s?.editRoads && s.activeRoad) {
         e.preventDefault();
         s.items = s.items.filter((o) => o !== s.activeRoad);
@@ -458,47 +539,83 @@ export default function App() {
     return () => window.removeEventListener("keydown", onKey);
   });
 
-  /* ── 도면 저장 / 불러오기 ── */
+  /* ── 도면 저장 (이 브라우저) / 저장한 도면 ── */
+  const flash = (t: string) => {
+    setToast(t);
+    setTimeout(() => setToast(""), 2200);
+  };
+
   const save = () => {
     if (!s) return;
-    const data = {
-      version: 4,
-      canvas: [W, H],
+    if (!items.length) return alert("저장할 내용이 없습니다.");
+    if (editing) endEdit();
+    const list = savedSketches();
+    const cur = list.find((p) => p.id === currentId.current);
+    const entry: SavedSketch = {
+      id: cur?.id ?? `${Date.now()}`,
+      name: cur?.name ?? sketchName(parcels[0]?.label, list.map((p) => p.name)),
+      savedAt: Date.now(),
       view: viewRef.current,
       address,
       memo,
       legend,
-      items: s.items,
-      roadCandidates: s.roadCandidates,
-      base: s.base,
-      mpp: s.mpp,
+      items: s.items.map((o) => ({ ...o, preview: undefined })),
     };
-    saveFile(URL.createObjectURL(new Blob([JSON.stringify(data)], { type: "application/json" })), `개황도_${safeName(parcels[0]?.label || "도면")}.json`);
+    try {
+      writeSketches([entry, ...list.filter((p) => p.id !== entry.id)]);
+    } catch {
+      return alert("브라우저 저장 공간이 부족합니다. 저장한 도면 몇 개를 지운 뒤 다시 저장하세요.");
+    }
+    currentId.current = entry.id;
+    setProjects(savedSketches());
+    flash(`저장했습니다 · ${entry.name}`);
   };
 
-  const restore = async (e: React.ChangeEvent<HTMLInputElement>) => {
+  const openSaved = () => {
+    setProjects(savedSketches());
+    setSavedOpen(true);
+  };
+
+  const openProject = async (p: SavedSketch) => {
+    if (!s) return;
+    if (items.length && currentId.current !== p.id && !confirm("지금 도면 대신 저장한 도면을 엽니다. 저장하지 않은 내용은 사라집니다.")) return;
+    if (editing) endEdit();
+    setModeSafe("none");
+    currentId.current = p.id;
+    s.items = clone(p.items);
+    s.selected = null;
+    s.base = null;
+    s.roadCandidates = [];
+    viewRef.current = p.view;
+    s.mpp = p.view?.mpp ?? null;
+    setAddress(p.address || "");
+    setMemo(p.memo || "");
+    prevAuto.current = Object.fromEntries(summaryLines(s.items).map((l) => [l.split(" :")[0], l]));
+    setLegend((p.legend || []) as LegendKey[]);
+    setPending(null);
+    setStatus({ text: "" });
+    setSavedOpen(false);
+    render();
+    if (p.view) await loadBase(p.view);
+  };
+
+  const deleteProject = (p: SavedSketch) => {
+    if (!confirm(`"${p.name}" 도면을 삭제할까요? 되돌릴 수 없습니다.`)) return;
+    writeSketches(savedSketches().filter((x) => x.id !== p.id));
+    if (currentId.current === p.id) currentId.current = null;
+    setProjects(savedSketches());
+  };
+
+  /** 예전 [도면 저장] JSON 파일 불러오기 */
+  const importFile = async (e: React.ChangeEvent<HTMLInputElement>) => {
     const f = e.target.files?.[0];
     e.target.value = "";
     if (!f || !s) return;
     try {
       const d = JSON.parse(await f.text());
-      setAddress(d.address || "");
-      setMemo(d.memo || d.notes || "");
-      setLegend(Array.isArray(d.legend) ? d.legend : []);
-      s.pts = [];
-      s.cursor = null;
-      s.selected = null;
-      s.items = d.items || [];
-      s.roadCandidates = d.roadCandidates || [];
-      s.base = d.base || null;
-      s.mpp = d.mpp || null;
-      viewRef.current = d.view || null;
-      setPending(null);
-      setEditing(null);
-      setLoadMenu(false);
-      setModeSafe("none");
-      setStatus(d.canvas?.[1] && d.canvas[1] !== H ? { text: "이전 형식의 파일이라 도면 범위가 조금 다를 수 있습니다." } : { text: "" });
-      render();
+      await openProject({ id: `${Date.now()}`, name: f.name, savedAt: Date.now(), view: d.view ?? null, address: d.address || "", memo: d.memo || "", legend: d.legend || [], items: d.items || [] });
+      currentId.current = null;
+      if (!d.view && d.base) (s.base = d.base), (s.mpp = d.mpp || null), render();
     } catch {
       alert("파일을 읽을 수 없습니다.");
     }
@@ -507,20 +624,19 @@ export default function App() {
   /* ── 내보내기 ── */
   const exportPng = () => {
     if (!s) return;
-    if (s.pts.length) return alert("그리던 도형을 먼저 완료해주세요.");
+    if (s.pts.length) return alert("그리던 도형을 먼저 완료해주세요 (Enter).");
     const off = document.createElement("canvas");
     off.width = W * 2;
     off.height = H * 2;
     s.render(undefined, off, { clean: true });
-    const out = renderSheet(off, summary, memo, legend);
+    const out = renderSheet(off, [], memo, legend);
     saveFile(out.toDataURL("image/png"), `지적및건물개황도_${safeName(parcels[0]?.label || "도면")}.png`);
   };
 
   const exportPdf = () => {
     const cv = canvas.current;
     if (!s || !cv) return;
-    if (s.pts.length) return alert("그리던 도형을 먼저 완료해주세요.");
-    // 인쇄용으로 잠시 고해상도·강조 없이
+    if (s.pts.length) return alert("그리던 도형을 먼저 완료해주세요 (Enter).");
     const r = cv.getBoundingClientRect();
     cv.width = 2400;
     cv.height = Math.round((2400 * r.height) / r.width);
@@ -535,12 +651,17 @@ export default function App() {
   const rowActions = (o: Item, editable = true) => (
     <span className="row-actions" onClick={(e) => e.stopPropagation()}>
       {editable && (
-        <button className={`mini ${editing === o ? "on" : ""}`} onClick={() => startEdit(o)}>
-          {editing === o ? "취소" : "수정"}
+        <button
+          className={`round ${editing === o ? "on" : ""}`}
+          onClick={() => startEdit(o)}
+          aria-label={editing === o ? "수정 취소" : "수정"}
+          title={editing === o ? "수정 취소 (Esc)" : "수정"}
+        >
+          <Pencil />
         </button>
       )}
-      <button className="mini" onClick={() => remove(o)}>
-        삭제
+      <button className="round del" onClick={() => remove(o)} aria-label="삭제" title="삭제">
+        <Cross />
       </button>
     </span>
   );
@@ -555,6 +676,11 @@ export default function App() {
   const editingB = isEditing(["building", "extra"]);
   const editingL = isEditing(["bline", "plan"]);
   const editingT = isEditing(["text"]);
+  const doneBtn = (
+    <button className="icon-btn ready" onClick={() => endEdit()} aria-label="수정 완료" title="수정 완료 (Enter)">
+      <Check />
+    </button>
+  );
 
   return (
     <div className="app">
@@ -570,296 +696,325 @@ export default function App() {
 
       <div className="layout">
         <aside className="side">
-          <div className="side-scroll">
-            <div className="side-top">
-              <div className="hamburger-wrap">
-                <button className="hamburger" aria-label="작업 메뉴" aria-expanded={loadMenu} onClick={() => setLoadMenu((v) => !v)}>
-                  <svg width="18" height="18" viewBox="0 0 24 24" aria-hidden="true">
-                    <path d="M4 7h16M4 12h16M4 17h16" stroke="currentColor" strokeWidth="2" strokeLinecap="round" />
-                  </svg>
-                </button>
-                {loadMenu && (
-                  <div className="pop-menu" role="menu">
-                    <label className="pop-item" role="menuitem">
-                      저장 작업 불러오기
-                      <input type="file" accept=".json" hidden onChange={restore} />
-                    </label>
-                  </div>
-                )}
-              </div>
-            </div>
-
-            {/* 본건 표시 */}
-            <section className="side-sec">
-              <h3>본건 표시</h3>
-              <div className="searchbar">
-                <input
-                  value={address}
-                  onChange={(e) => setAddress(e.target.value)}
-                  onKeyDown={(e) => e.key === "Enter" && !e.nativeEvent.isComposing && lookup()}
-                  placeholder="토지 주소를 입력해주세요."
-                />
-                <button className="btn-primary" onClick={lookup} disabled={busy}>
-                  {busy ? "조회 중" : "조회"}
-                </button>
-                <button
-                  className={`icon-btn ${pending ? "ready" : ""}`}
-                  onClick={addParcel}
-                  disabled={!pending}
-                  aria-label="토지 추가"
-                  title={pending ? `${pending.short} 추가` : "주소를 조회한 뒤 추가"}
-                >
-                  <Plus />
+          {savedOpen ? (
+            /* ── 저장한 도면: 사이드바 전체가 바뀜 ── */
+            <div className="saved-panel" onKeyDown={(e) => e.key === "Escape" && setSavedOpen(false)}>
+              <div className="saved-heading">
+                <strong>저장한 도면</strong>
+                <button className="close-btn" aria-label="목록 닫기" onClick={() => setSavedOpen(false)} autoFocus>
+                  <Cross />
                 </button>
               </div>
-              {pending && <p className="pending">조회됨: {pending.short} · [+]로 추가</p>}
-              {(demo || status.text) && (
-                <div className="status-row">
-                  {demo && <span className="demo">데모 데이터</span>}
-                  {status.text && <p className={`status ${status.error ? "error" : ""}`}>{status.text}</p>}
-                </div>
-              )}
-              {parcels.length > 0 && (
-                <ul className="list">
-                  {parcels.map((o, i) =>
-                    row(
-                      o,
-                      <>
-                        <b className="no no-red">{serial("parcel", i)}</b>
-                        <span>{o.label}</span>
-                      </>,
-                      false
-                    )
-                  )}
-                </ul>
-              )}
-            </section>
-
-            {/* 도로 표시 */}
-            <section className="side-sec">
-              <h3>
-                도로 표시
-                <span className="help-wrap">
-                  <button className="help" aria-label="도로 수정 방법" aria-expanded={roadHelp} onClick={() => setRoadHelp((v) => !v)}>
-                    i
-                  </button>
-                  {roadHelp && (
-                    <span className="help-pop" role="tooltip">
-                      [도로 수정]을 누르면 도로 꼭짓점(■)이 나타납니다.
-                      <br />· 꼭짓점을 끌어 옮기기
-                      <br />· 변 가운데 점(●)을 끌어 꼭짓점 추가
-                      <br />· 꼭짓점 더블클릭으로 삭제
-                      <br />· 도로 클릭 후 Delete 키로 도로 통째 삭제
-                      <br />다 고쳤으면 [수정 완료]. 수정한 도로는 [도면 저장]에 함께 저장됩니다.
-                    </span>
-                  )}
-                </span>
-              </h3>
-              <div className="row2">
-                <button className="btn" onClick={officialRoad}>
-                  도로 표시
-                </button>
-                <button className={`btn ${mode === "roads" ? "on" : ""}`} onClick={toggleRoadEdit}>
-                  {mode === "roads" ? "수정 완료" : "도로 수정"}
-                </button>
-              </div>
-            </section>
-
-            {/* 건물 표시 */}
-            <section className="side-sec">
-              <h3>건물 표시</h3>
-              <div className="seg2" role="group" aria-label="항목">
-                {(["building", "extra"] as BKind[]).map((k) => (
-                  <button key={k} className={bkind === k ? "on" : ""} onClick={() => setBkind(k)}>
-                    <i className={`kind-sw ${k}`} />
-                    {KIND_LABEL[k]}
-                  </button>
-                ))}
-              </div>
-              <div className={`opt-row ${editingB ? "is-editing" : ""}`}>
-                <label>
-                  <span>모양</span>
-                  <select value={form} onChange={(e) => setForm(e.target.value as Form)} disabled={editingB}>
-                    <option value="rect">사각형</option>
-                    <option value="poly">다각형</option>
-                  </select>
-                </label>
-                <label>
-                  <span>내부</span>
-                  <select value={fill} onChange={(e) => setFill(e.target.value as Fill)}>
-                    <option value="none">비우기</option>
-                    <option value="hatch">빗금</option>
-                  </select>
-                </label>
-                <label className={form === "poly" ? "disabled" : ""}>
-                  <span>각도(°)</span>
-                  <input
-                    type="number"
-                    min={-90}
-                    max={90}
-                    value={angle}
-                    disabled={form === "poly"}
-                    onChange={(e) => setAngle(Math.max(-90, Math.min(90, Math.round(+e.target.value || 0))))}
-                  />
-                </label>
-                {editingB ? (
-                  <button className="icon-btn ready" onClick={applyEdit} aria-label="수정 적용" title="수정 적용">
-                    <Check />
-                  </button>
-                ) : (
-                  <button
-                    className={`icon-btn ${mode === "draw" ? "on" : ""}`}
-                    onClick={() => setModeSafe(mode === "draw" ? "none" : "draw")}
-                    aria-label="건물 추가"
-                    title={mode === "draw" ? "그리기 취소" : "도면에 그려서 추가"}
-                  >
-                    <Plus />
-                  </button>
-                )}
-              </div>
-              {mode === "draw" && (
-                <p className="pending">
-                  {form === "rect" ? "도면에서 대각선 두 꼭짓점을 클릭하세요." : "꼭짓점을 차례로 클릭하고 첫 점을 다시 누르면 완료됩니다."}
-                </p>
-              )}
-              {buildings.length > 0 && (
-                <ul className="list">
-                  {buildings.map((o) => {
-                    const n = buildings.filter((b) => b.kind === o.kind).indexOf(o);
-                    const desc = [o.form === "rect" ? "사각형" : "다각형", o.fill === "hatch" ? "빗금" : "비우기", o.form === "rect" ? `${o.angle ?? 0}°` : ""]
-                      .filter(Boolean)
-                      .join(" · ");
-                    return row(
-                      o,
-                      <>
-                        <b className="no no-blue">{serial(o.kind, n)}</b>
-                        <span>{KIND_LABEL[o.kind]}</span>
-                        <small>{desc}</small>
-                      </>
-                    );
-                  })}
-                </ul>
-              )}
-            </section>
-
-            {/* 선 표시 */}
-            <section className="side-sec">
-              <h3>선 표시</h3>
-              <div className={`line-row ${editingL ? "is-editing" : ""}`}>
-                <div className="seg2" role="group" aria-label="선 종류">
-                  {(["bline", "plan"] as LKind[]).map((k) => (
-                    <button key={k} className={lkind === k ? "on" : ""} onClick={() => setLkind(k)}>
-                      <i className={`kind-sw ${k}`} />
-                      {KIND_LABEL[k]}
+              <div className="saved-list">
+                {!projects.length && <p className="saved-empty">저장한 도면이 없습니다.</p>}
+                {projects.map((p) => (
+                  <div key={p.id} className={"saved-entry" + (p.id === currentId.current ? " current" : "")}>
+                    <button className="saved-open" onClick={() => openProject(p)}>
+                      <span>{p.name}</span>
+                      <small>{p.items.filter((o) => o.kind === "parcel").length}필지</small>
                     </button>
-                  ))}
-                </div>
-                {editingL ? (
-                  <button className="icon-btn ready" onClick={applyEdit} aria-label="수정 적용" title="수정 적용">
-                    <Check />
-                  </button>
-                ) : (
-                  <button
-                    className={`icon-btn ${mode === "line" ? "on" : ""}`}
-                    onClick={() => setModeSafe(mode === "line" ? "none" : "line")}
-                    aria-label="선 추가"
-                    title={mode === "line" ? "그리기 취소" : "도면에 그려서 추가"}
-                  >
-                    <Plus />
-                  </button>
-                )}
-              </div>
-              {mode === "line" && <p className="pending">점을 차례로 클릭하고 더블클릭(또는 Enter)으로 끝냅니다.</p>}
-              {lines.length > 0 && (
-                <ul className="list">
-                  {lines.map((o) => {
-                    const n = lines.filter((b) => b.kind === o.kind).indexOf(o) + 1;
-                    return row(
-                      o,
-                      <>
-                        <i className={`kind-sw ${o.kind}`} />
-                        <span>
-                          {KIND_LABEL[o.kind]} {n}
-                        </span>
-                      </>
-                    );
-                  })}
-                </ul>
-              )}
-            </section>
-
-            {/* 텍스트 표시 */}
-            <section className="side-sec">
-              <h3>텍스트 표시</h3>
-              <div className={`text-row ${editingT ? "is-editing" : ""}`}>
-                <input value={label} onChange={(e) => setLabel(e.target.value)} placeholder="내용" aria-label="텍스트 내용" />
-                <select value={font} onChange={(e) => setFont(+e.target.value)} aria-label="글씨 크기">
-                  {[16, 22, 28, 36].map((v) => (
-                    <option key={v} value={v}>
-                      {v}px
-                    </option>
-                  ))}
-                </select>
-                {editingT ? (
-                  <button className="icon-btn ready" onClick={applyEdit} aria-label="수정 적용" title="수정 적용">
-                    <Check />
-                  </button>
-                ) : (
-                  <button
-                    className={`icon-btn ${mode === "text" ? "on" : ""}`}
-                    onClick={() => {
-                      if (mode === "text") return setModeSafe("none");
-                      if (!label.trim()) return alert("텍스트 내용을 입력해주세요.");
-                      setModeSafe("text");
-                    }}
-                    aria-label="텍스트 추가"
-                    title={mode === "text" ? "취소" : "도면에서 위치를 클릭해 추가"}
-                  >
-                    <Plus />
-                  </button>
-                )}
-              </div>
-              {mode === "text" && <p className="pending">도면에서 텍스트를 넣을 위치를 클릭하세요.</p>}
-              {texts.length > 0 && (
-                <ul className="list">
-                  {texts.map((o) =>
-                    row(
-                      o,
-                      <>
-                        <span>{o.text}</span>
-                        <small>{o.font}px</small>
-                      </>
-                    )
-                  )}
-                </ul>
-              )}
-            </section>
-
-            {/* 범례 선택 */}
-            <section className="side-sec">
-              <h3>범례 선택</h3>
-              <div className="legend-pick">
-                {LEGENDS.flat().map((k) => (
-                  <button key={k} className={legend.includes(k) ? "on" : ""} aria-pressed={legend.includes(k)} onClick={() => toggleLegend(k)}>
-                    <i className={`kind-sw ${k}`} />
-                    {KIND_LABEL[k]}
-                  </button>
+                    <button className="saved-remove" aria-label={`${p.name} 삭제`} onClick={() => deleteProject(p)}>
+                      ×
+                    </button>
+                  </div>
                 ))}
               </div>
-            </section>
-          </div>
+              <label className="saved-import">
+                JSON 파일에서 불러오기
+                <input type="file" accept=".json" hidden onChange={importFile} />
+              </label>
+            </div>
+          ) : (
+            <>
+              <div className="side-scroll">
+                <div className="side-top">
+                  <button className="hamburger" aria-label="저장한 도면" onClick={openSaved}>
+                    <svg width="18" height="18" viewBox="0 0 24 24" aria-hidden="true">
+                      <path d="M4 7h16M4 12h16M4 17h16" stroke="currentColor" strokeWidth="2" strokeLinecap="round" />
+                    </svg>
+                  </button>
+                </div>
 
-          <div className="side-foot">
-            <button className="btn" onClick={undo}>
-              실행 취소
-            </button>
-            <button className="btn-primary" onClick={save}>
-              도면 저장
-            </button>
-          </div>
+                {/* 본건 표시 */}
+                <section className="side-sec">
+                  <h3>본건 표시</h3>
+                  <div className="searchbar">
+                    <input
+                      value={address}
+                      onChange={(e) => setAddress(e.target.value)}
+                      onKeyDown={(e) => e.key === "Enter" && !e.nativeEvent.isComposing && lookup()}
+                      placeholder="토지 주소를 입력해주세요."
+                    />
+                    <button className="btn-primary" onClick={lookup} disabled={busy}>
+                      {busy ? "조회 중" : "조회"}
+                    </button>
+                    <button
+                      className={`icon-btn ${pending ? "ready" : ""}`}
+                      onClick={addParcel}
+                      disabled={!pending}
+                      aria-label="토지 추가"
+                      title={pending ? `${pending.short} 추가` : "주소를 조회한 뒤 추가"}
+                    >
+                      <Plus />
+                    </button>
+                  </div>
+                  {pending && <p className="pending">조회됨: {pending.short} · [+]로 추가</p>}
+                  {(demo || status.text) && (
+                    <div className="status-row">
+                      {demo && <span className="demo">데모 데이터</span>}
+                      {status.text && <p className={`status ${status.error ? "error" : ""}`}>{status.text}</p>}
+                    </div>
+                  )}
+                  {parcels.length > 0 && (
+                    <ul className="list">
+                      {parcels.map((o, i) =>
+                        row(
+                          o,
+                          <>
+                            <b className="no no-red">{serial("parcel", i)}</b>
+                            <span>{o.label}</span>
+                          </>,
+                          false
+                        )
+                      )}
+                    </ul>
+                  )}
+                </section>
+
+                {/* 도로 표시 */}
+                <section className="side-sec">
+                  <h3>
+                    도로 표시
+                    <span className="help-wrap">
+                      <button className="help" aria-label="도로 수정 방법" aria-expanded={roadHelp} onClick={() => setRoadHelp((v) => !v)}>
+                        i
+                      </button>
+                      {roadHelp && (
+                        <span className="help-pop" role="tooltip">
+                          [도로 수정]을 누르면 도로 꼭짓점(■)이 나타납니다.
+                          <br />· 꼭짓점을 끌어 옮기기
+                          <br />· 변 가운데 점(●)을 끌어 꼭짓점 추가
+                          <br />· 꼭짓점 더블클릭으로 삭제
+                          <br />· 도로 클릭 후 Delete 키로 도로 통째 삭제
+                          <br />다 고쳤으면 Enter 또는 [수정 완료]. 수정한 도로는 [도면 저장]에 함께 저장됩니다.
+                        </span>
+                      )}
+                    </span>
+                  </h3>
+                  <div className="row2">
+                    <button className="btn" onClick={officialRoad}>
+                      도로 표시
+                    </button>
+                    <button className={`btn ${mode === "roads" ? "on" : ""}`} onClick={toggleRoadEdit}>
+                      {mode === "roads" ? "수정 완료" : "도로 수정"}
+                    </button>
+                  </div>
+                </section>
+
+                {/* 건물 표시 */}
+                <section className="side-sec">
+                  <h3>건물 표시</h3>
+                  <div className="seg2" role="group" aria-label="항목">
+                    {(["building", "extra"] as BKind[]).map((k) => (
+                      <button key={k} className={bkind === k ? "on" : ""} onClick={() => setBkind(k)}>
+                        <i className={`kind-sw ${k}`} />
+                        {KIND_LABEL[k]}
+                      </button>
+                    ))}
+                  </div>
+                  <div className={`opt-row ${editingB ? "is-editing" : ""}`}>
+                    <label>
+                      <span>모양</span>
+                      <select value={form} onChange={(e) => setForm(e.target.value as Form)}>
+                        <option value="rect">사각형</option>
+                        <option value="poly">다각형</option>
+                      </select>
+                    </label>
+                    <label>
+                      <span>내부</span>
+                      <select value={fill} onChange={(e) => setFill(e.target.value as Fill)}>
+                        <option value="none">비우기</option>
+                        <option value="hatch">빗금</option>
+                      </select>
+                    </label>
+                    <label className={form === "poly" ? "disabled" : ""}>
+                      <span>각도(°)</span>
+                      <input
+                        type="number"
+                        min={-90}
+                        max={90}
+                        value={angle}
+                        disabled={form === "poly"}
+                        onChange={(e) => setAngle(Math.max(-90, Math.min(90, Math.round(+e.target.value || 0))))}
+                      />
+                    </label>
+                    {editingB ? (
+                      doneBtn
+                    ) : (
+                      <button
+                        className={`icon-btn ${mode === "draw" ? "on" : ""}`}
+                        onClick={() => setModeSafe(mode === "draw" ? "none" : "draw")}
+                        aria-label="건물 추가"
+                        title={mode === "draw" ? "그리기 취소" : "도면에 그려서 추가"}
+                      >
+                        <Plus />
+                      </button>
+                    )}
+                  </div>
+                  {mode === "draw" && (
+                    <p className="pending">
+                      {form === "rect" ? "도면에서 대각선 두 꼭짓점을 클릭하세요." : "꼭짓점을 차례로 클릭하고 Enter로 완료합니다."}
+                    </p>
+                  )}
+                  {editingB && <p className="pending">값을 바꾸면 도면에 바로 반영됩니다. 도면에서 끌어 옮길 수 있고, Enter로 완료합니다.</p>}
+                  {buildings.length > 0 && (
+                    <ul className="list">
+                      {buildings.map((o) => {
+                        const n = buildings.filter((b) => b.kind === o.kind).indexOf(o);
+                        const desc = [o.form === "rect" ? "사각형" : "다각형", o.fill === "hatch" ? "빗금" : "비우기", o.form === "rect" ? `${o.angle ?? 0}°` : ""]
+                          .filter(Boolean)
+                          .join(" · ");
+                        return row(
+                          o,
+                          <>
+                            <b className="no no-blue">{serial(o.kind, n)}</b>
+                            <span>{KIND_LABEL[o.kind]}</span>
+                            <small>{desc}</small>
+                          </>
+                        );
+                      })}
+                    </ul>
+                  )}
+                </section>
+
+                {/* 선 표시 */}
+                <section className="side-sec">
+                  <h3>선 표시</h3>
+                  <div className={`line-row ${editingL ? "is-editing" : ""}`}>
+                    <div className="seg2" role="group" aria-label="선 종류">
+                      {(["bline", "plan"] as LKind[]).map((k) => (
+                        <button key={k} className={lkind === k ? "on" : ""} onClick={() => setLkind(k)}>
+                          <i className={`kind-sw ${k}`} />
+                          {KIND_LABEL[k]}
+                        </button>
+                      ))}
+                    </div>
+                    {editingL ? (
+                      doneBtn
+                    ) : (
+                      <button
+                        className={`icon-btn ${mode === "line" ? "on" : ""}`}
+                        onClick={() => setModeSafe(mode === "line" ? "none" : "line")}
+                        aria-label="선 추가"
+                        title={mode === "line" ? "그리기 취소" : "도면에 그려서 추가"}
+                      >
+                        <Plus />
+                      </button>
+                    )}
+                  </div>
+                  {mode === "line" && <p className="pending">점을 차례로 클릭하고 Enter로 완료합니다.</p>}
+                  {lines.length > 0 && (
+                    <ul className="list">
+                      {lines.map((o) => {
+                        const n = lines.filter((b) => b.kind === o.kind).indexOf(o) + 1;
+                        return row(
+                          o,
+                          <>
+                            <i className={`kind-sw ${o.kind}`} />
+                            <span>
+                              {KIND_LABEL[o.kind]} {n}
+                            </span>
+                          </>
+                        );
+                      })}
+                    </ul>
+                  )}
+                </section>
+
+                {/* 텍스트 표시 */}
+                <section className="side-sec">
+                  <h3>텍스트 표시</h3>
+                  <div className={`text-row ${editingT ? "is-editing" : ""}`}>
+                    <input value={label} onChange={(e) => setLabel(e.target.value)} placeholder="내용" aria-label="텍스트 내용" />
+                    <select value={font} onChange={(e) => setFont(+e.target.value)} aria-label="글씨 크기">
+                      {[16, 22, 28, 36].map((v) => (
+                        <option key={v} value={v}>
+                          {v}px
+                        </option>
+                      ))}
+                    </select>
+                    {editingT ? (
+                      doneBtn
+                    ) : (
+                      <button
+                        className={`icon-btn ${mode === "text" ? "on" : ""}`}
+                        onClick={() => {
+                          if (mode === "text") return setModeSafe("none");
+                          if (!label.trim()) return alert("텍스트 내용을 입력해주세요.");
+                          setModeSafe("text");
+                        }}
+                        aria-label="텍스트 추가"
+                        title={mode === "text" ? "취소" : "도면에서 위치를 클릭해 추가"}
+                      >
+                        <Plus />
+                      </button>
+                    )}
+                  </div>
+                  {mode === "text" && <p className="pending">도면에서 텍스트를 넣을 위치를 클릭하세요.</p>}
+                  {editingT && <p className="pending">내용·크기가 바로 반영됩니다. 도면에서 끌어 옮길 수 있고, Enter로 완료합니다.</p>}
+                  {texts.length > 0 && (
+                    <ul className="list">
+                      {texts.map((o) =>
+                        row(
+                          o,
+                          <>
+                            <span>{o.text}</span>
+                            <small>{o.font}px</small>
+                          </>
+                        )
+                      )}
+                    </ul>
+                  )}
+                </section>
+
+                {/* 범례 선택 */}
+                <section className="side-sec">
+                  <h3>범례 선택</h3>
+                  <div className="legend-pick">
+                    {LEGENDS.flat().map((k) => (
+                      <button key={k} className={legend.includes(k) ? "on" : ""} aria-pressed={legend.includes(k)} onClick={() => toggleLegend(k)}>
+                        <i className={`kind-sw ${k}`} />
+                        {KIND_LABEL[k]}
+                      </button>
+                    ))}
+                  </div>
+                </section>
+              </div>
+
+              <div className="side-foot">
+                {toast && <p className="toast">{toast}</p>}
+                <button className="btn" onClick={undo}>
+                  실행 취소
+                </button>
+                <button className="btn-primary" onClick={save}>
+                  도면 저장
+                </button>
+              </div>
+            </>
+          )}
         </aside>
 
         <main className={`workspace ${docView ? "doc" : "full"} ${hasMap ? "" : "empty"}`}>
+          {!hasMap && (
+            <div className="empty-state">
+              <svg width="44" height="44" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.2" strokeLinejoin="round" aria-hidden="true">
+                <path d="M3 6.5l6-2.5 6 2.5 6-2.5v13.5l-6 2.5-6-2.5-6 2.5z" />
+                <path d="M9 4v13.5M15 6.5V20" />
+              </svg>
+              <strong>왼쪽에서 토지 주소를 입력해주세요</strong>
+              <span>지적도 · 토지 · 도로 · 건물 · 선 · 텍스트 순으로 표시됩니다</span>
+            </div>
+          )}
           {hasMap && (
             <button className="view-toggle" onClick={() => setDocView((v) => !v)}>
               {docView ? "지적도만 보기" : "문서형식으로 보기"}
@@ -872,7 +1027,7 @@ export default function App() {
             <div className="a4-row r-map">
               <canvas
                 ref={canvas}
-                className={`mode-${mode}`}
+                className={`mode-${mode} ${editing ? "is-editing" : ""}`}
                 onMouseDown={onMouseDown}
                 onMouseMove={onMouseMove}
                 onMouseUp={onMouseUp}
@@ -883,14 +1038,7 @@ export default function App() {
             </div>
             <div className="a4-row r-text">
               <div className="text-box">
-                {summary.length > 0 && (
-                  <div className="summary">
-                    {summary.map((l) => (
-                      <p key={l}>{l}</p>
-                    ))}
-                  </div>
-                )}
-                <textarea value={memo} onChange={(e) => setMemo(e.target.value)} placeholder={summary.length ? "" : "내용을 입력하세요."} aria-label="도면 설명" />
+                <textarea value={memo} onChange={(e) => setMemo(e.target.value)} placeholder="내용을 입력하세요." aria-label="도면 설명" />
                 <div className="memo-print">{memo}</div>
               </div>
             </div>

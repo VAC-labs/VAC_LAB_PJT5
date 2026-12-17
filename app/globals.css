@@ -274,6 +274,7 @@ a.drawer-item:hover .drawer-arrow { color: var(--blue); transform: translateX(3p
   .app { min-width: 0 !important; min-height: 0 !important; display: block; }
   .topbar, .side, .sheet-actions, .drawer-root, .view-toggle { display: none !important; }
   .r-text textarea { display: none !important; }
+  .memo-print { padding: 8px 12px; }
   .layout { display: block; background: none; }
   .workspace { padding: 0; display: block; }
   .a4 { width: 210mm; height: 297mm; aspect-ratio: auto; border: 0; box-shadow: none; -webkit-print-color-adjust: exact; print-color-adjust: exact; }
@@ -282,3 +283,47 @@ a.drawer-item:hover .drawer-arrow { color: var(--blue); transform: translateX(3p
   .summary { font-size: 10pt; }
   .workspace.doc { padding: 0; }
 }
+
+/* ── 5차: 저장한 도면 패널, 동그란 아이콘, 높이 맞춤 ── */
+.side-sec h3::before { content: "| "; color: var(--blue); font-weight: 700; margin-right: 2px; }
+.side-top { padding: 14px 0 14px; border-bottom: 1px solid var(--line); }
+.searchbar input, .searchbar .btn-primary, .searchbar .icon-btn { height: 36px; }
+.searchbar .btn-primary { padding: 0 14px; }
+.searchbar .icon-btn { width: 36px; }
+.opt-row { grid-template-columns: 1fr 1fr 1fr 32px; }
+.row-actions { margin-left: auto; gap: 4px; }
+.round { width: 22px; height: 22px; border-radius: 50%; border: 1px solid #d1d5db; background: #fff; color: #6b7280; display: grid; place-items: center; padding: 0; cursor: pointer; flex: none; }
+.round:hover { border-color: var(--blue); color: var(--blue); }
+.round.del:hover { border-color: var(--red); color: var(--red); background: #fff5f5; }
+.round.on { border-color: #f5a623; color: #b45309; background: #fff8eb; }
+.list li { padding-right: 8px; }
+.r-map canvas.mode-none { cursor: default; }
+.r-map canvas.is-editing { cursor: move; }
+
+.saved-panel { flex: 1; min-height: 0; display: flex; flex-direction: column; padding: 14px 18px 16px; }
+.saved-heading { display: flex; align-items: center; justify-content: space-between; padding-bottom: 14px; margin-bottom: 12px; border-bottom: 1px solid var(--line); }
+.saved-heading strong { font-size: 15px; }
+.close-btn { width: 36px; height: 36px; display: grid; place-items: center; border: 1px solid #d1d5db; border-radius: 8px; background: #fff; color: var(--ink); cursor: pointer; padding: 0; }
+.close-btn:hover { border-color: var(--blue); color: var(--blue); }
+.saved-list { flex: 1; min-height: 0; overflow: auto; display: grid; gap: 6px; align-content: start; }
+.saved-empty { padding: 40px 12px; text-align: center; font-size: 13px; color: var(--muted); margin: 0; }
+.saved-entry { display: flex; align-items: stretch; border: 1px solid var(--line); border-radius: 8px; overflow: hidden; }
+.saved-entry.current { border-color: #bcd3ff; background: var(--tint); }
+.saved-open { flex: 1; min-width: 0; display: flex; align-items: baseline; justify-content: space-between; gap: 8px; padding: 11px 12px; border: 0; background: none; text-align: left; cursor: pointer; font-size: 13.5px; font-weight: 600; }
+.saved-open span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.saved-open small { flex: none; font-size: 11.5px; color: var(--muted); font-weight: 400; }
+.saved-open:hover { background: #f3f6fc; }
+.saved-remove { flex: none; width: 34px; border: 0; border-left: 1px solid var(--line); background: none; color: #9ca3af; font-size: 17px; cursor: pointer; }
+.saved-remove:hover { color: var(--red); background: #fff5f5; }
+.saved-import { flex: none; margin-top: 12px; text-align: center; font-size: 12px; color: var(--muted); cursor: pointer; text-decoration: underline; text-underline-offset: 3px; }
+.saved-import:hover { color: var(--blue); }
+
+.side-foot { position: relative; }
+.toast { position: absolute; left: 18px; right: 18px; bottom: calc(100% + 8px); margin: 0; padding: 8px 12px; border-radius: 6px; background: #1f2937; color: #fff; font-size: 12.5px; text-align: center; box-shadow: 0 6px 18px rgba(0,0,0,.15); }
+
+.empty-state { position: absolute; inset: 0; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 8px; color: var(--muted); font-size: 13px; text-align: center; pointer-events: none; }
+.empty-state svg { color: #b8c4d8; margin-bottom: 6px; }
+.empty-state strong { color: var(--ink-2); font-size: 15px; }
+.text-box { padding: 0; }
+.text-box textarea { padding: 8px 12px; }
+.list li .row-actions { flex: none; margin-left: auto; }
