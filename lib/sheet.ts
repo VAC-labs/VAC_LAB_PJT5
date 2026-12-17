@@ -119,8 +119,8 @@ export function renderBox(map: HTMLCanvasElement, o: { memo: string; legend: Leg
 
   // 3행: 텍스트 (좌측 상단)
   {
-    // 행 여백 25·55 + 글상자 안쪽 14·8 (화면과 같음)
-    const x = bx + u(55) + u(8), y = ys[2] + u(25) + u(14), w = bw - u(110) - u(16), h = ys[3] - ys[2] - u(50) - u(28);
+    // 행 여백 25·65 + 글상자 안쪽 14·8 (화면과 같음)
+    const x = bx + u(65) + u(8), y = ys[2] + u(25) + u(14), w = bw - u(130) - u(16), h = ys[3] - ys[2] - u(50) - u(28);
     g.fillStyle = "#222";
     g.font = `400 ${u(TEXT_PX)}px ${FONT}`;
     g.textAlign = "left";
@@ -160,7 +160,8 @@ export function renderBox(map: HTMLCanvasElement, o: { memo: string; legend: Leg
       g.font = `400 ${u(12)}px ${FONT}`;
       const tw = sw + u(8) + g.measureText(KIND_LABEL[k]).width;
       const sx = x + headW + col * cw + (cw - tw) / 2;
-      const my = y + (h * (rw + 0.5)) / rows;
+      // 화면과 같이 두 줄이면 줄 간격 10 (견본 높이 15 + 10)
+      const my = y + h / 2 + (rw - (rows - 1) / 2) * (sh + u(10));
       swatch(g, k, sx, my, sw, sh);
       g.fillStyle = "#111";
       g.textAlign = "left";

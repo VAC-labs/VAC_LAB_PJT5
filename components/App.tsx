@@ -29,6 +29,25 @@ interface ExtraPage {
 }
 const cellCount = (l: Layout) => (l === "1x2" ? 2 : 4);
 
+interface Floor {
+  dong: string;
+  gb: string;
+  no: number;
+  purpose: string;
+  area: number;
+  text: string;
+}
+type FloorState = { loading?: boolean; error?: string; floors?: Floor[]; demo?: boolean };
+
+const ListIcon = () => (
+  <svg width="14" height="14" viewBox="0 0 24 24" aria-hidden="true">
+    <path d="M9 6h11M9 12h11M9 18h11" stroke="currentColor" strokeWidth="2" strokeLinecap="round" />
+    <circle cx="4.5" cy="6" r="1.4" fill="currentColor" />
+    <circle cx="4.5" cy="12" r="1.4" fill="currentColor" />
+    <circle cx="4.5" cy="18" r="1.4" fill="currentColor" />
+  </svg>
+);
+
 /** 첨부 이미지를 긴 변 1600px JPEG 로 줄임 (브라우저 저장 공간 절약) */
 function shrinkImage(file: File): Promise<string> {
   return new Promise((resolve, reject) => {
@@ -789,6 +808,79 @@ export default function App() {
     </button>
   );
 
+  /* ── 추가 양식: 설명칸 목록 아이콘 → 건축물대장 층별 정보 ── */
+  const [floorPick, setFloorPick] = useState<{ page: number; cell: number } | null>(null);
+  const [floorData, setFloorData] = useState<Record<string, FloorState>>({});
+  const loadFloors = async (pnu: string) => {
+    if (floorData[pnu]?.floors || floorData[pnu]?.loading) return;
+    setFloorData((d) => ({ ...d, [pnu]: { loading: true } }));
+    try {
+      const res = await fetch("/api/floors?" + new URLSearchParams({ pnu }));
+      const data = await res.json();
+      if (!res.ok) throw new Error(data.error || "조회 실패");
+      setFloorData((d) => ({ ...d, [pnu]: { floors: data.floors, demo: data.demo } }));
+    } catch (e) {
+      setFloorData((d) => ({ ...d, [pnu]: { error: e instanceof Error ? e.message : "조회 실패" } }));
+    }
+  };
+  const openFloors = (page: number, cell: number) => {
+    if (floorPick?.page === page && floorPick.cell === cell) return setFloorPick(null);
+    setFloorPick({ page, cell });
+    parcels.forEach((o) => o.source && loadFloors(o.source));
+  };
+  useEffect(() => {
+    if (!floorPick) return;
+    const close = (e: MouseEvent) => {
+      if (!(e.target as HTMLElement).closest(".floor-wrap")) setFloorPick(null);
+    };
+    document.addEventListener("mousedown", close);
+    return () => document.removeEventListener("mousedown", close);
+  }, [floorPick]);
+
+  const floorPop = (page: number, cell: number) => (
+    <div className="floor-pop" role="dialog" aria-label="건축물대장 층별 정보">
+      <div className="floor-head">건축물대장 층별 정보</div>
+      {!parcels.length && <p className="floor-msg">먼저 토지를 추가해주세요.</p>}
+      {parcels.map((o, pi) => {
+        const st = (o.source && floorData[o.source]) || { loading: true };
+        let lastDong: string | null = null;
+        return (
+          <div key={o.source ?? pi} className="floor-group">
+            <div className="floor-parcel">
+              <b>{serial("parcel", pi)}</b> {o.label}
+              {st.demo && <span className="demo">예시</span>}
+            </div>
+            {st.loading && <p className="floor-msg">불러오는 중…</p>}
+            {st.error && <p className="floor-msg error">{st.error}</p>}
+            {st.floors && !st.floors.length && <p className="floor-msg">건축물대장에 층 정보가 없습니다.</p>}
+            {st.floors?.map((f, fi) => {
+              const head = f.dong !== lastDong && f.dong ? f.dong : null;
+              lastDong = f.dong;
+              return (
+                <div key={fi}>
+                  {head && <div className="floor-dong">{head}</div>}
+                  <button
+                    className="floor-item"
+                    onClick={() => {
+                      setCell(page, cell, { text: f.text });
+                      setFloorPick(null);
+                    }}
+                  >
+                    <span>
+                      {f.gb} {f.no}층
+                    </span>
+                    <span>{f.purpose}</span>
+                    <small>{f.area.toLocaleString("ko-KR", { maximumFractionDigits: 2 })}㎡</small>
+                  </button>
+                </div>
+              );
+            })}
+          </div>
+        );
+      })}
+    </div>
+  );
+
   /* ── 추가 양식 ── */
   const updatePage = (i: number, fn: (p: ExtraPage) => ExtraPage) => setExtraPages((ps) => ps.map((p, j) => (j === i ? fn(p) : p)));
   const setLayout = (i: number, layout: Layout) =>
@@ -857,8 +949,24 @@ export default function App() {
                   <Cross />
                 </button>
               )}
-              <div className="cell-text">
-                <textarea value={c.text} onChange={(e) => setCell(i, k, { text: e.target.value })} placeholder="설명" aria-label={`${k + 1}번 설명`} />
+              <div className="cell-text floor-wrap">
+                <textarea value={c.text} onChange={(e) => setCell(i, k, { text: e.target.value })} aria-label={`${k + 1}번 설명`} />
+                {!c.text && (
+                  <button
+                    className={`floor-btn ${floorPick?.page === i && floorPick.cell === k ? "on" : ""}`}
+                    onClick={() => openFloors(i, k)}
+                    aria-label="건축물대장 층별 정보에서 고르기"
+                    title="건축물대장 층별 정보에서 고르기"
+                  >
+                    <ListIcon />
+                  </button>
+                )}
+                {c.text && (
+                  <button className="floor-btn corner" onClick={() => openFloors(i, k)} aria-label="층별 정보 다시 고르기" title="층별 정보 다시 고르기">
+                    <ListIcon />
+                  </button>
+                )}
+                {floorPick?.page === i && floorPick.cell === k && floorPop(i, k)}
                 <div className="cell-print">{c.text}</div>
               </div>
             </div>

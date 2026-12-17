@@ -483,3 +483,26 @@ a.drawer-item:hover .drawer-arrow { color: var(--blue); transform: translateX(3p
 .extra-box.lay-1x2, .extra-box.lay-2x2 { padding: calc(20 * var(--u)); gap: calc(12 * var(--u)); }
 .extra-box .cell { border: 0 !important; padding: 0; }
 .cell-text textarea, .cell-print { font-size: calc(14.33 * var(--u)) !important; line-height: 1.6 !important; text-align: left !important; color: #222; padding: calc(8 * var(--u)) calc(8 * var(--u)) !important; }
+
+/* ── 12차 ── */
+.legend-items.grid3 { row-gap: calc(10 * var(--u)); }
+.r-text { padding: calc(25 * var(--u)) calc(65 * var(--u)); }
+.cell-text textarea, .cell-print { text-align: center !important; }
+.cell-text { position: relative; }
+.floor-btn { position: absolute; left: 50%; top: 50%; transform: translate(-50%, -50%); width: 28px; height: 28px; border-radius: 6px; border: 1px dashed #cfd4db; background: #fff; color: #9ca3af; display: grid; place-items: center; cursor: pointer; padding: 0; }
+.floor-btn:hover, .floor-btn.on { border-color: var(--blue); border-style: solid; color: var(--blue); background: var(--tint); }
+.floor-btn.corner { left: auto; top: auto; right: 2px; bottom: 2px; transform: none; width: 22px; height: 22px; opacity: 0; transition: opacity .15s; }
+.cell:hover .floor-btn.corner, .floor-btn.corner.on { opacity: 1; }
+.floor-pop { position: absolute; left: 50%; bottom: calc(100% + 6px); transform: translateX(-50%); z-index: 30; width: 300px; max-height: 300px; overflow: auto; background: #fff; border: 1px solid #d1d5db; border-radius: 8px; box-shadow: 0 10px 30px rgba(0,0,0,.18); text-align: left; font-size: 12.5px; }
+.floor-head { position: sticky; top: 0; padding: 9px 12px; background: #f9fafb; border-bottom: 1px solid var(--line); font-weight: 700; font-size: 12.5px; color: var(--ink); }
+.floor-group + .floor-group { border-top: 1px solid var(--line); }
+.floor-parcel { padding: 8px 12px 4px; font-size: 12px; color: var(--ink-2); display: flex; align-items: center; gap: 6px; }
+.floor-parcel b { color: #ed2224; }
+.floor-dong { padding: 6px 12px 2px; font-size: 11.5px; font-weight: 700; color: var(--muted); }
+.floor-item { width: 100%; display: grid; grid-template-columns: 64px 1fr auto; gap: 8px; align-items: center; padding: 7px 12px; border: 0; background: none; text-align: left; cursor: pointer; font-size: 12.5px; color: var(--ink); }
+.floor-item:hover { background: var(--tint); color: var(--blue); }
+.floor-item small { color: var(--muted); font-size: 11.5px; }
+.floor-msg { margin: 0; padding: 6px 12px 10px; color: var(--muted); font-size: 12px; }
+.floor-msg.error { color: var(--red); }
+@media print { .floor-btn, .floor-pop { display: none !important; } }
+.extra-box { overflow: visible; }
