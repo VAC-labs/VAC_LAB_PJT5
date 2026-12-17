@@ -7,14 +7,28 @@ import type { ParcelResponse } from "@/lib/types";
 
 export const runtime = "nodejs";
 
-/** 주소 → 좌표 → 본건 필지 → 화면 범위의 주변 필지 */
-export async function GET(req: Request) {
-  const query = new URL(req.url).searchParams.get("address")?.trim() || "";
-  if (!query) return NextResponse.json({ error: "주소를 입력해주세요." }, { status: 400 });
+const demo = () => process.env.MOCK === "1" || !process.env.KAKAO_REST_KEY || !process.env.VWORLD_KEY;
 
-  if (process.env.MOCK === "1" || !process.env.KAKAO_REST_KEY || !process.env.VWORLD_KEY) {
-    return NextResponse.json(mockParcels(query));
+/**
+ * ?address=  주소 → 좌표 → 본건 필지 + 그 필지를 맞춘 화면 범위의 주변 필지
+ * ?bbox=minLon,minLat,maxLon,maxLat  범위 안의 필지만 (본건을 여러 개 추가해 화면 범위가 바뀔 때)
+ */
+export async function GET(req: Request) {
+  const sp = new URL(req.url).searchParams;
+  const bbox = sp.get("bbox")?.split(",").map(Number);
+  if (bbox) {
+    if (bbox.length !== 4 || bbox.some((v) => !Number.isFinite(v))) return NextResponse.json({ error: "범위가 올바르지 않습니다." }, { status: 400 });
+    if (demo()) return NextResponse.json({ parcels: mockParcels("").parcels });
+    try {
+      return NextResponse.json({ parcels: await parcelsIn(bbox[0], bbox[1], bbox[2], bbox[3]) });
+    } catch (e) {
+      return NextResponse.json({ error: e instanceof Error ? e.message : "조회 실패" }, { status: 502 });
+    }
   }
+
+  const query = sp.get("address")?.trim() || "";
+  if (!query) return NextResponse.json({ error: "주소를 입력해주세요." }, { status: 400 });
+  if (demo()) return NextResponse.json(mockParcels(query));
 
   try {
     const geo = await geocode(query);
@@ -27,6 +41,7 @@ export async function GET(req: Request) {
     const body: ParcelResponse = {
       address: geo.address,
       roadAddress: geo.roadAddress,
+      short: geo.short,
       lon: geo.x,
       lat: geo.y,
       target,

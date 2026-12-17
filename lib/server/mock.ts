@@ -18,10 +18,13 @@ export function mockParcels(query: string): ParcelResponse {
       });
     }
   }
-  const target = parcels.find((p) => p.pnu === "DEMO0_1")!;
+  // 주소의 지번(예: 972)과 같은 예시 필지, 없으면 가운데 필지
+  const no = query.match(/(\d+)(?:-\d+)?\s*$/)?.[1];
+  const target = parcels.find((p) => no && p.jibun.startsWith(no) && /대$/.test(p.jibun)) ?? parcels.find((p) => p.pnu === "DEMO0_1")!;
   return {
     address: query || "예시 주소",
     roadAddress: "",
+    short: `방배동 ${target.jibun.replace(/\D+$/, "")}`,
     lon: lon0 + dLon / 2,
     lat: lat0 + dLat * 1.5,
     target,

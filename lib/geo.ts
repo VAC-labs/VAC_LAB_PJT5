@@ -1,6 +1,6 @@
-/** 지적도 캔버스 크기 — A4 세로 시트의 40% 행과 같은 비율 (1200 × 0.4 × 297/210) */
+/** 지적도 캔버스 크기 — A4 세로 시트의 지적도 행(15:50:20:10 중 50)과 같은 비율 (1200 × 50/95 × 297/210) */
 export const W = 1200;
-export const H = 679;
+export const H = 893;
 
 const R = 6378137;
 
@@ -27,7 +27,7 @@ export interface View {
 }
 
 /** 필지 경계가 캔버스에 적당히 들어오도록 축척 결정 (1px = 0.12~0.4m) */
-export function fitView(rings: [number, number][][], fill = 0.45): View {
+export function fitView(rings: [number, number][][], fill = 0.4): View {
   const pts = rings.flat().map(([lon, lat]) => merc(lon, lat));
   const xs = pts.map((p) => p[0]);
   const ys = pts.map((p) => p[1]);
@@ -55,7 +55,9 @@ export function extent(v: View, pad = 0): [number, number, number, number] {
   return [minLon, minLat, maxLon, maxLat];
 }
 
-/** 위성영상 타일 줌 (화면 해상도 이상, 최대 19) */
-export function tileZoom(v: View) {
-  return Math.max(6, Math.min(19, Math.ceil(Math.log2(v.ppu / 256))));
+/** 캔버스 좌표를 다른 화면 기준으로 옮김 (본건 추가로 축척이 바뀔 때 기존 도형 보존) */
+export function remap(from: View, to: View, p: [number, number]): [number, number] {
+  const X = from.cx + (p[0] - W / 2) / from.ppu;
+  const Y = from.cy + (p[1] - H / 2) / from.ppu;
+  return [W / 2 + (X - to.cx) * to.ppu, H / 2 + (Y - to.cy) * to.ppu];
 }

@@ -2,6 +2,7 @@
 export interface ParcelResponse {
   address: string;
   roadAddress: string;
+  short: string;
   lon: number;
   lat: number;
   target: { pnu: string; jibun: string; rings: [number, number][][] };
@@ -29,11 +30,10 @@ export interface Item {
   runs?: [number, number, number, number][];
   source?: string;
   preview?: boolean;
-}
-
-/** /api/ai-buildings 응답 */
-export interface AiBuildings {
-  buildings: { label: string; points: Pt[] }[];
-  note: string;
-  demo?: boolean;
+  /** 본건: 경위도 경계 (여러 필지 추가 시 축척 재계산용), 표시 주소 */
+  geo?: [number, number][][];
+  label?: string;
+  /** 건물·제시외: 그릴 때 고른 옵션 (목록 표시용) */
+  form?: "rect" | "poly";
+  angle?: number;
 }

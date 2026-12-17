@@ -1,6 +1,6 @@
 /**
  * 지적 및 건물개황도 캔버스 편집기 — 좌표는 모두 캔버스 픽셀(W×H)
- * 배경은 지적도(브이월드 벡터)만. 위성사진은 AI 건물 추출에만 사용.
+ * 배경은 지적도(브이월드 벡터)만.
  */
 import { H, W } from "./geo";
 import type { Item, Kind, Pt } from "./types";
@@ -28,8 +28,11 @@ export class Sketch {
   items: Item[] = [];
   pts: Pt[] = [];
   cursor: Pt | null = null;
-  /** AI 건물 추출용 위성사진 (화면에는 그리지 않음) */
-  sat: HTMLImageElement | null = null;
+  /** 목록에서 고른 도형 (도면에 강조) */
+  selected: Item | null = null;
+  /** 도로 수정 모드: 꼭짓점·중점 손잡이 표시 */
+  editRoads = false;
+  activeRoad: Item | null = null;
   /** 브이월드에서 받은 지적 경계(벡터) */
   base: BaseParcel[] | null = null;
   /** 1px 당 m (축척 막대) */
@@ -42,6 +45,7 @@ export class Sketch {
 
   private cadLines() {
     const c = this.ctx;
+    const parcels = this.items.filter((o) => o.kind === "parcel");
     c.save();
     c.lineJoin = "round";
     c.strokeStyle = "#8a8f98";
@@ -55,7 +59,7 @@ export class Sketch {
       }
     }
     // 지번 — 필지가 너무 작으면 생략
-    c.font = "500 13px Pretendard, sans-serif";
+    c.font = "500 17px Pretendard, sans-serif";
     c.textAlign = "center";
     c.textBaseline = "middle";
     c.fillStyle = "#555b66";
@@ -63,9 +67,10 @@ export class Sketch {
       const r = p.rings[0];
       if (!r?.length || !p.jibun) continue;
       const xs = r.map((v) => v[0]), ys = r.map((v) => v[1]);
-      if (Math.max(...xs) - Math.min(...xs) < 34 || Math.max(...ys) - Math.min(...ys) < 16) continue;
+      if (Math.max(...xs) - Math.min(...xs) < 46 || Math.max(...ys) - Math.min(...ys) < 20) continue;
       const [x, y] = labelPoint(r);
       if (x < -20 || y < -20 || x > W + 20 || y > H + 20) continue;
+      if (parcels.some((o) => inside([x, y], o.pts))) continue; // 본건 안은 일련번호만
       c.fillText(p.jibun, x, y);
     }
     c.restore();
@@ -140,7 +145,12 @@ export class Sketch {
       c.textBaseline = "middle";
       c.fillText(EMPTY_MESSAGE, W / 2, H / 2);
     }
-    this.items.forEach((o) => this.draw(o));
+    for (const o of this.items) {
+      if (o === this.selected) this.highlight(o);
+      this.draw(o);
+    }
+    this.serials();
+    if (this.editRoads) this.handles();
     if (this.pts.length && preview) {
       const p = this.cursor ? [...this.pts, this.cursor] : this.pts;
       const item = p.length > 1 ? preview(p) : null;
@@ -149,6 +159,112 @@ export class Sketch {
       this.pts.forEach((v) => c.fillRect(v[0] - 4, v[1] - 4, 8, 8));
     }
     this.scaleBar();
+  }
+
+  /** 목록에서 고른 도형 강조 */
+  private highlight(o: Item) {
+    const c = this.ctx;
+    c.save();
+    c.strokeStyle = "rgba(255, 140, 0, .45)";
+    c.fillStyle = "rgba(255, 140, 0, .12)";
+    c.lineWidth = 10;
+    c.lineJoin = "round";
+    if (o.kind === "text") {
+      c.font = `600 ${o.font}px Pretendard, sans-serif`;
+      const w = c.measureText(o.text || "").width;
+      c.fillRect(o.pts[0][0] - 6, o.pts[0][1] - (o.font || 22) - 2, w + 12, (o.font || 22) + 12);
+    } else if (o.pts.length > 1) {
+      this.path(o);
+      c.fill();
+      c.stroke();
+    }
+    c.restore();
+  }
+
+  /** 본건 일련번호 (1), (2)… 도형 가운데 */
+  private serials() {
+    const c = this.ctx;
+    c.save();
+    c.font = "700 32px Pretendard, sans-serif";
+    c.textAlign = "center";
+    c.textBaseline = "middle";
+    c.lineJoin = "round";
+    this.items
+      .filter((o) => o.kind === "parcel")
+      .forEach((o, i) => {
+        const [x, y] = labelPoint(o.pts);
+        const t = `(${i + 1})`;
+        c.lineWidth = 5;
+        c.strokeStyle = "#fff";
+        c.strokeText(t, x, y);
+        c.fillStyle = STYLE.parcel.color;
+        c.fillText(t, x, y);
+      });
+    c.restore();
+  }
+
+  roads() {
+    return this.items.filter((o) => o.kind === "road" && o.shape === "poly");
+  }
+
+  /** 도로 수정 손잡이: 꼭짓점(■), 변 가운데(●) */
+  private handles() {
+    const c = this.ctx;
+    c.save();
+    for (const o of this.roads()) {
+      const active = o === this.activeRoad;
+      c.lineWidth = active ? 2.5 : 1.5;
+      c.strokeStyle = active ? "#e67700" : "#8a6d00";
+      this.path(o);
+      c.stroke();
+      o.pts.forEach((a, i) => {
+        const b = o.pts[(i + 1) % o.pts.length];
+        c.fillStyle = "#fff";
+        c.beginPath();
+        c.arc((a[0] + b[0]) / 2, (a[1] + b[1]) / 2, 4, 0, Math.PI * 2);
+        c.fill();
+        c.stroke();
+      });
+      for (const v of o.pts) {
+        c.fillStyle = active ? "#e67700" : "#fff";
+        c.fillRect(v[0] - 5, v[1] - 5, 10, 10);
+        c.strokeRect(v[0] - 5, v[1] - 5, 10, 10);
+      }
+    }
+    c.restore();
+  }
+
+  /** 가장 가까운 도로 꼭짓점 */
+  vertexAt(p: Pt, tol: number) {
+    let best: { item: Item; i: number; d: number } | null = null;
+    for (const o of this.roads())
+      o.pts.forEach((v, i) => {
+        const d = Math.hypot(v[0] - p[0], v[1] - p[1]);
+        if (d <= tol && (!best || d < best.d)) best = { item: o, i, d };
+      });
+    return best as { item: Item; i: number; d: number } | null;
+  }
+
+  /** 가장 가까운 변 가운데 점 → 그 자리에 꼭짓점 삽입할 위치 */
+  midAt(p: Pt, tol: number) {
+    for (const o of this.roads())
+      for (let i = 0; i < o.pts.length; i++) {
+        const a = o.pts[i], b = o.pts[(i + 1) % o.pts.length];
+        if (Math.hypot((a[0] + b[0]) / 2 - p[0], (a[1] + b[1]) / 2 - p[1]) <= tol) return { item: o, i: i + 1 };
+      }
+    return null;
+  }
+
+  roadAt(p: Pt) {
+    const r = this.roads();
+    for (let i = r.length - 1; i >= 0; i--) if (inside(p, r[i].pts)) return r[i];
+    return null;
+  }
+
+  /** 화면 1px 이 캔버스 몇 px 인지 */
+  unit() {
+    const r = this.canvas.getBoundingClientRect();
+    return W / Math.max(1, Math.min(r.width, (r.height * W) / H));
   }
 
   /** 축척 막대 (오른쪽 아래) */
@@ -206,6 +322,15 @@ export function mainAngle(r: Pt[]): number {
   while (best > 90) best -= 180;
   while (best <= -90) best += 180;
   return Math.round(best);
+}
+
+export function inside(p: Pt, r: Pt[]) {
+  let b = false;
+  for (let i = 0, j = r.length - 1; i < r.length; j = i++) {
+    const a = r[i], z = r[j];
+    if (a[1] > p[1] !== z[1] > p[1] && p[0] < ((z[0] - a[0]) * (p[1] - a[1])) / (z[1] - a[1]) + a[0]) b = !b;
+  }
+  return b;
 }
 
 /** 다각형 내부의 라벨 위치 (무게중심) */

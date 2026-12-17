@@ -3,7 +3,10 @@ import { H, W } from "./geo";
 /** A4 세로 150dpi */
 export const SHEET_W = 1240;
 export const SHEET_H = 1754;
-const ROWS = [0.15, 0.4, 0.3, 0.15];
+/** 방위 15 / 지적도 50 / 텍스트 20 / 범례 10 (합계 기준 비율) */
+const ROWS = [15, 50, 20, 10];
+/** 화면의 행 안쪽 여백 5px 을 이 크기로 환산 */
+const PAD = 8;
 const LINE = "#d1d5db";
 const INK = "#3e3a39";
 const FONT = "Pretendard, sans-serif";
@@ -21,10 +24,7 @@ function wrap(g: CanvasRenderingContext2D, text: string, max: number) {
   return out;
 }
 
-/**
- * 화면의 A4 시트와 같은 구성으로 PNG 생성
- * 15% 방위 / 40% 지적도 / 30% 텍스트 / 15% 범례
- */
+/** 화면의 A4 시트와 같은 구성으로 PNG 생성 */
 export function renderSheet(map: HTMLCanvasElement, memo: string, hasExtra: boolean) {
   const cv = document.createElement("canvas");
   cv.width = SHEET_W;
@@ -32,11 +32,12 @@ export function renderSheet(map: HTMLCanvasElement, memo: string, hasExtra: bool
   const g = cv.getContext("2d")!;
   g.fillStyle = "#fff";
   g.fillRect(0, 0, SHEET_W, SHEET_H);
+  const sum = ROWS.reduce((a, b) => a + b, 0);
   const ys = [0];
-  for (const r of ROWS) ys.push(ys[ys.length - 1] + r * SHEET_H);
+  for (const r of ROWS) ys.push(ys[ys.length - 1] + (r / sum) * SHEET_H);
 
   // 1행: 방위 (좌측)
-  const cx = 70, top = ys[0] + (ys[1] - ys[0]) / 2 - 62;
+  const cx = 70, top = (ys[0] + ys[1]) / 2 - 62;
   g.fillStyle = INK;
   g.font = `700 30px ${FONT}`;
   g.textAlign = "center";
@@ -62,85 +63,96 @@ export function renderSheet(map: HTMLCanvasElement, memo: string, hasExtra: bool
   g.closePath();
   g.fill();
 
-  // 2행: 지적도 (행 비율 = 캔버스 비율)
-  const mh = ys[2] - ys[1];
-  const mw = (mh * W) / H;
-  g.drawImage(map, (SHEET_W - mw) / 2, ys[1], mw, mh);
+  // 2행: 지적도 (여백 안에 비율 유지)
+  {
+    const bw = SHEET_W - PAD * 2, bh = ys[2] - ys[1] - PAD * 2;
+    const sc = Math.min(bw / W, bh / H);
+    g.drawImage(map, (SHEET_W - W * sc) / 2, ys[1] + PAD + (bh - H * sc) / 2, W * sc, H * sc);
+  }
 
-  // 3행: 텍스트
-  g.fillStyle = INK;
-  g.font = `400 26px ${FONT}`;
-  g.textAlign = "left";
-  g.textBaseline = "top";
-  const lines = wrap(g, memo, SHEET_W - 96);
-  const maxLines = Math.floor((ys[3] - ys[2] - 72) / 40);
-  lines.slice(0, maxLines).forEach((l, i) => g.fillText(l, 48, ys[2] + 36 + i * 40));
+  // 3행: 텍스트 박스
+  {
+    const x = PAD, y = ys[2] + PAD, w = SHEET_W - PAD * 2, h = ys[3] - ys[2] - PAD * 2;
+    g.strokeStyle = LINE;
+    g.lineWidth = 2;
+    g.strokeRect(x, y, w, h);
+    g.fillStyle = INK;
+    g.font = `400 24px ${FONT}`;
+    g.textAlign = "left";
+    g.textBaseline = "top";
+    const lines = wrap(g, memo, w - 40);
+    const max = Math.floor((h - 32) / 38);
+    lines.slice(0, max).forEach((l, i) => g.fillText(l, x + 20, y + 18 + i * 38));
+  }
 
   // 4행: 범례
-  const lh = ys[4] - ys[3];
-  const headW = 150;
-  g.fillStyle = "#f2f2f2";
-  g.fillRect(0, ys[3], headW, lh);
-  g.fillStyle = "#666";
-  g.font = `500 30px ${FONT}`;
-  g.textAlign = "center";
-  g.textBaseline = "middle";
-  const my = ys[3] + lh / 2;
-  g.fillText("범례", headW / 2, my);
-  const items: [string, (x: number) => void][] = [
-    ["본건", (x) => line(x, "#ed2224")],
-    ["건물", (x) => line(x, "#1362fb")],
-    ...(hasExtra ? ([["제시외", (x: number) => line(x, "#1362fb", true)]] as [string, (x: number) => void][]) : []),
-    ["도로", (x) => box(x)],
-  ];
-  function frame(x: number) {
-    g.strokeStyle = "#cfcfcf";
+  {
+    const x = PAD, y = ys[3] + PAD, w = SHEET_W - PAD * 2, h = ys[4] - ys[3] - PAD * 2;
+    const headW = w * 0.13;
+    g.fillStyle = "#f2f2f2";
+    g.fillRect(x, y, headW, h);
+    g.strokeStyle = LINE;
     g.lineWidth = 2;
-    g.setLineDash([]);
-    g.strokeRect(x, my - 20, 130, 40);
-  }
-  function line(x: number, c: string, dash = false) {
-    g.fillStyle = "#fff";
-    g.fillRect(x, my - 20, 130, 40);
-    frame(x);
-    g.strokeStyle = c;
-    g.lineWidth = 4;
-    g.setLineDash(dash ? [12, 8] : []);
+    g.strokeRect(x, y, w, h);
     g.beginPath();
-    g.moveTo(x + 2, my);
-    g.lineTo(x + 128, my);
+    g.moveTo(x + headW, y);
+    g.lineTo(x + headW, y + h);
     g.stroke();
-    g.setLineDash([]);
+    const my = y + h / 2;
+    g.fillStyle = "#666";
+    g.font = `500 26px ${FONT}`;
+    g.textAlign = "center";
+    g.textBaseline = "middle";
+    g.fillText("범례", x + headW / 2, my);
+    const sw = 110, sh = 34;
+    const frame = (sx: number) => {
+      g.strokeStyle = "#cfcfcf";
+      g.lineWidth = 2;
+      g.setLineDash([]);
+      g.strokeRect(sx, my - sh / 2, sw, sh);
+    };
+    const line = (sx: number, c: string, dash = false) => {
+      frame(sx);
+      g.strokeStyle = c;
+      g.lineWidth = 4;
+      g.setLineDash(dash ? [12, 8] : []);
+      g.beginPath();
+      g.moveTo(sx + 2, my);
+      g.lineTo(sx + sw - 2, my);
+      g.stroke();
+      g.setLineDash([]);
+    };
+    const box = (sx: number) => {
+      g.fillStyle = "#ffff00";
+      g.fillRect(sx, my - sh / 2, sw, sh);
+      frame(sx);
+    };
+    const items: [string, (sx: number) => void][] = [
+      ["토지", (sx) => line(sx, "#ed2224")],
+      ["건물", (sx) => line(sx, "#1362fb")],
+      ...(hasExtra ? ([["제시외", (sx: number) => line(sx, "#1362fb", true)]] as [string, (sx: number) => void][]) : []),
+      ["도로", box],
+    ];
+    const step = (w - headW - 40) / items.length;
+    items.forEach(([t, draw], i) => {
+      const sx = x + headW + 40 + i * step;
+      draw(sx);
+      g.fillStyle = "#111";
+      g.font = `500 26px ${FONT}`;
+      g.textAlign = "left";
+      g.fillText(t, sx + sw + 14, my + 1);
+    });
   }
-  function box(x: number) {
-    g.fillStyle = "#ffff00";
-    g.fillRect(x, my - 20, 130, 40);
-    frame(x);
-  }
-  const step = (SHEET_W - headW - 60) / items.length;
-  items.forEach(([t, draw], i) => {
-    const x = headW + 50 + i * step;
-    draw(x);
-    g.fillStyle = "#111";
-    g.font = `500 30px ${FONT}`;
-    g.textAlign = "left";
-    g.fillText(t, x + 148, my + 1);
-  });
 
-  // 행 구분선과 테두리
+  // 행 구분선과 바깥 테두리
   g.strokeStyle = LINE;
   g.lineWidth = 2;
-  g.setLineDash([]);
   for (const y of ys.slice(1, -1)) {
     g.beginPath();
     g.moveTo(0, y);
     g.lineTo(SHEET_W, y);
     g.stroke();
   }
-  g.beginPath();
-  g.moveTo(headW, ys[3]);
-  g.lineTo(headW, ys[4]);
-  g.stroke();
   g.strokeRect(1, 1, SHEET_W - 2, SHEET_H - 2);
   return cv;
 }

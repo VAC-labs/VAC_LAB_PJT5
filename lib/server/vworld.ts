@@ -67,15 +67,3 @@ export async function parcelsIn(minX: number, minY: number, maxX: number, maxY: 
   for (let p = 2; p <= pages; p++) out.push(...(await getFeatures(box, 1000, p)).parcels);
   return out;
 }
-
-/** 위성영상 타일 (Web Mercator, WMTS) */
-export async function satelliteTile(z: number, x: number, y: number) {
-  const domain = vworldDomain();
-  const res = await fetch(`https://api.vworld.kr/req/wmts/1.0.0/${key()}/Satellite/${z}/${y}/${x}.jpeg`, {
-    headers: domain ? { Referer: `https://${domain}/` } : {},
-    next: { revalidate: 2592000 },
-  });
-  const type = res.headers.get("content-type") || "";
-  if (!res.ok || !type.startsWith("image/")) throw new Error(`위성영상 타일 실패 (${res.status})`);
-  return { body: await res.arrayBuffer(), type };
-}
