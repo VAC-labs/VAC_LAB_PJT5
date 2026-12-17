@@ -13,6 +13,7 @@ export interface SavedSketch {
   items: Item[];
   docNo?: string;
   loc?: string;
+  extraPages?: number;
 }
 
 const KEY = "vac-lab-cadastral-sketches";

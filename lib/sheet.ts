@@ -4,16 +4,9 @@ import type { Item } from "./types";
 
 export type LegendKey = "parcel" | "building" | "extra" | "road" | "bline" | "plan";
 
-/**
- * A4 양식 PNG — 화면(.page)과 같은 배치. 화면 CSS 는 페이지 폭 794 단위(u)로 배치하므로
- * 여기서도 같은 숫자를 쓰고 S 배로 키움 (A4 150dpi = 1240 × 1754)
- */
-export const SHEET_W = 1240;
-export const SHEET_H = 1754;
-const S = SHEET_W / 794;
+/** 화면 양식은 페이지 폭 794 단위(u)로 배치 — PNG 는 가운데 박스만 같은 숫자로 그림 */
 const FONT = "Pretendard, sans-serif";
 const GRAY = "#808080";
-const NAVY = "#0b4a7a";
 const DARK = "#4b5563";
 
 /** 가운데 박스와 그 안의 행 (단위 u) */
@@ -67,58 +60,17 @@ function swatch(g: CanvasRenderingContext2D, k: LegendKey, x: number, my: number
   g.setLineDash([]);
 }
 
-export function renderSheet(map: HTMLCanvasElement, o: { memo: string; legend: LegendKey[]; docNo: string; loc: string }) {
+/** PNG: 가운데 박스(방위·지적도·텍스트·범례)만. 화면 단위 u × S */
+export function renderBox(map: HTMLCanvasElement, o: { memo: string; legend: LegendKey[] }) {
+  const S2 = 2;
+  const u = (n: number) => n * S2;
   const cv = document.createElement("canvas");
-  cv.width = SHEET_W;
-  cv.height = SHEET_H;
+  cv.width = Math.round(u(BOX.w));
+  cv.height = Math.round(u(BOX.h));
   const g = cv.getContext("2d")!;
-  const u = (n: number) => n * S;
   g.fillStyle = "#fff";
-  g.fillRect(0, 0, SHEET_W, SHEET_H);
-
-  // 문서번호 (좌측 상단)
-  if (o.docNo.trim()) {
-    g.fillStyle = "#333";
-    g.font = `400 ${u(10)}px ${FONT}`;
-    g.textAlign = "left";
-    g.textBaseline = "middle";
-    g.fillText(o.docNo, u(39), u(42));
-  }
-
-  // 제목 (고정)
-  g.fillStyle = "#111";
-  g.font = `800 ${u(34)}px ${FONT}`;
-  g.textAlign = "center";
-  g.textBaseline = "middle";
-  g.fillText("지적 및 건물개황도", SHEET_W / 2, u(98 + 34 * 0.65));
-
-  // 위 띠: 왼쪽 남색 + 회색
-  g.fillStyle = GRAY;
-  g.fillRect(u(39), u(154), u(714), u(5));
-  g.fillStyle = NAVY;
-  g.fillRect(u(39), u(154), u(130), u(5));
-
-  // 소재지
-  {
-    const x = u(77), y = u(195), w = u(638), h = u(39), kw = u(112);
-    g.strokeStyle = GRAY;
-    g.lineWidth = 1.5;
-    g.strokeRect(x, y, w, h);
-    g.beginPath();
-    g.moveTo(x + kw, y);
-    g.lineTo(x + kw, y + h);
-    g.stroke();
-    g.fillStyle = "#111";
-    g.textBaseline = "middle";
-    g.textAlign = "center";
-    g.font = `700 ${u(13)}px ${FONT}`;
-    g.fillText("소   재   지", x + kw / 2, y + h / 2);
-    g.font = `400 ${u(13)}px ${FONT}`;
-    g.fillText(o.loc, x + kw + (w - kw) / 2, y + h / 2, w - kw - u(20));
-  }
-
-  // 가운데 박스
-  const bx = u(BOX.x), by = u(BOX.y), bw = u(BOX.w), bh = u(BOX.h);
+  g.fillRect(0, 0, cv.width, cv.height);
+  const bx = 0, by = 0, bw = cv.width, bh = cv.height;
   const sum = ROWS.reduce((a, b) => a + b, 0);
   const ys = [by];
   for (const r of ROWS) ys.push(ys[ys.length - 1] + (r / sum) * bh);
@@ -162,7 +114,7 @@ export function renderSheet(map: HTMLCanvasElement, o: { memo: string; legend: L
     g.drawImage(map, bx + (bw - W * sc) / 2, ys[1] + p + (ih - H * sc) / 2, W * sc, H * sc);
   }
 
-  // 3행: 텍스트 (테두리 없음, 좌측 상단)
+  // 3행: 텍스트 (좌측 상단)
   {
     const x = bx + u(40) + u(18), y = ys[2] + u(10) + u(14), w = bw - u(80) - u(36), h = ys[3] - ys[2] - u(20) - u(28);
     g.fillStyle = "#222";
@@ -174,7 +126,7 @@ export function renderSheet(map: HTMLCanvasElement, o: { memo: string; legend: L
     lines.slice(0, Math.floor(h / lh)).forEach((l, i) => g.fillText(l, x, y + i * lh));
   }
 
-  // 4행: 범례 (외곽선 진한 회색 2)
+  // 4행: 범례 (외곽선 진한 회색 1)
   {
     const p = u(5);
     const x = bx + p, y = ys[3] + p, w = bw - p * 2, h = ys[4] - ys[3] - p * 2;
@@ -182,14 +134,14 @@ export function renderSheet(map: HTMLCanvasElement, o: { memo: string; legend: L
     g.fillStyle = "#f2f2f2";
     g.fillRect(x, y, headW, h);
     g.strokeStyle = "#d1d5db";
-    g.lineWidth = 1.5;
+    g.lineWidth = u(1);
     g.beginPath();
     g.moveTo(x + headW, y);
     g.lineTo(x + headW, y + h);
     g.stroke();
     g.strokeStyle = DARK;
-    g.lineWidth = u(2);
-    g.strokeRect(x + u(1), y + u(1), w - u(2), h - u(2));
+    g.lineWidth = u(1);
+    g.strokeRect(x + u(0.5), y + u(0.5), w - u(1), h - u(1));
     g.fillStyle = "#555";
     g.font = `400 ${u(13)}px ${FONT}`;
     g.textAlign = "center";
@@ -212,21 +164,16 @@ export function renderSheet(map: HTMLCanvasElement, o: { memo: string; legend: L
     });
   }
 
-  // 박스 테두리와 지적도 행 위아래 구분선
+  // 박스 테두리와 지적도 행 위아래 구분선 (1)
   g.strokeStyle = GRAY;
-  g.lineWidth = 1.5;
-  g.strokeRect(bx, by, bw, bh);
+  g.lineWidth = u(1);
+  g.strokeRect(u(0.5), u(0.5), bw - u(1), bh - u(1));
   g.strokeStyle = DARK;
-  g.lineWidth = 3;
   for (const y of [ys[1], ys[2]]) {
     g.beginPath();
     g.moveTo(bx, y);
     g.lineTo(bx + bw, y);
     g.stroke();
   }
-
-  // 아래 띠
-  g.fillStyle = GRAY;
-  g.fillRect(u(39), u(1042), u(718), u(5));
   return cv;
 }

@@ -6,7 +6,7 @@ import MenuDrawer from "./MenuDrawer";
 import { HEADER_NOTE } from "@/lib/menu";
 import { FETCH_PAD, H, W, extent, fitView, project, remap, type View } from "@/lib/geo";
 import { KIND_LABEL, STYLE, Sketch, orientedBox, rerotate, rotatedRect, serial } from "@/lib/sketch";
-import { renderSheet, summaryLines, type LegendKey } from "@/lib/sheet";
+import { renderBox, summaryLines, type LegendKey } from "@/lib/sheet";
 import { savedSketches, sketchName, writeSketches, type SavedSketch } from "@/lib/saved";
 import type { Item, ParcelResponse, Pt } from "@/lib/types";
 
@@ -173,7 +173,8 @@ export default function App() {
   const [memo, setMemo] = useState("");
   // A4 양식: 문서번호, 소재지
   const [docNo, setDocNo] = useState("");
-  const [loc, setLoc] = useState("");
+  /** 오른쪽에 추가한 양식 수 (가운데 박스는 비어 있음) */
+  const [extraPages, setExtraPages] = useState(0);
 
   const toItem = useRef<(pts: Pt[], done?: boolean) => Item | null>(() => null);
   toItem.current = (pts, done) => {
@@ -257,14 +258,8 @@ export default function App() {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [summaryKey]);
 
-  /* 소재지: 첫 토지의 전체 주소(+ 외 n필지)를 자동으로. 사용자가 고친 뒤에는 그대로 둠 */
-  const autoLoc = parcels.length ? `${fullSido(parcels[0].full || parcels[0].label || "")}${parcels.length > 1 ? ` 외 ${parcels.length - 1}필지` : ""}` : "";
-  const prevLoc = useRef("");
-  useEffect(() => {
-    const prev = prevLoc.current;
-    setLoc((l) => (l === prev || !l.trim() ? autoLoc : l));
-    prevLoc.current = autoLoc;
-  }, [autoLoc]);
+  /* 소재지 (수정 불가): 첫 토지의 전체 주소(시·도 정식 명칭) + 외 n필지 */
+  const loc = parcels.length ? `${fullSido(parcels[0].full || parcels[0].label || "")}${parcels.length > 1 ? ` 외 ${parcels.length - 1}필지` : ""}` : "";
 
   /** 수정 끝내기 (revert = 수정 전으로 되돌리기) */
   const endEdit = (revert = false) => {
@@ -597,6 +592,7 @@ export default function App() {
       legend,
       docNo,
       loc,
+      extraPages,
       items: s.items.map((o) => ({ ...o, preview: undefined })),
     };
     try {
@@ -629,8 +625,7 @@ export default function App() {
     setAddress(p.address || "");
     setMemo(p.memo || "");
     setDocNo(p.docNo || "");
-    prevLoc.current = "\u0000"; // 저장된 소재지를 그대로 쓰도록
-    setLoc(p.loc || "");
+    setExtraPages(p.extraPages || 0);
     prevAuto.current = Object.fromEntries(summaryLines(s.items).map((l) => [l.split(" :")[0], l]));
     setLegend((p.legend || []) as LegendKey[]);
     setPending(null);
@@ -670,7 +665,7 @@ export default function App() {
     off.width = W * 2;
     off.height = H * 2;
     s.render(undefined, off, { clean: true });
-    const out = renderSheet(off, { memo, legend, docNo, loc });
+    const out = renderBox(off, { memo, legend });
     saveFile(out.toDataURL("image/png"), `지적및건물개황도_${safeName(parcels[0]?.label || "도면")}.png`);
   };
 
@@ -723,6 +718,19 @@ export default function App() {
     </button>
   );
 
+  /** 양식 머리: 문서번호·제목·띠·소재지 (수정 불가) */
+  const pageHead = (
+    <>
+      <div className="doc-no">{docNo}</div>
+      <h2 className="page-title">지적 및 건물개황도</h2>
+      <div className="page-bar top" />
+      <div className="loc">
+        <div className="loc-k">소 재 지</div>
+        <div className="loc-v">{loc}</div>
+      </div>
+    </>
+  );
+
   return (
     <div className="app">
       <MenuDrawer open={menuOpen} onClose={() => setMenuOpen(false)} />
@@ -768,14 +776,6 @@ export default function App() {
           ) : (
             <>
               <div className="side-scroll">
-                <div className="side-top">
-                  <button className="hamburger" aria-label="저장한 도면" onClick={openSaved}>
-                    <svg width="18" height="18" viewBox="0 0 24 24" aria-hidden="true">
-                      <path d="M4 7h16M4 12h16M4 17h16" stroke="currentColor" strokeWidth="2" strokeLinecap="round" />
-                    </svg>
-                  </button>
-                </div>
-
                 {/* 본건 표시 */}
                 <section className="side-sec">
                   <h3>본건 표시</h3>
@@ -1050,6 +1050,11 @@ export default function App() {
 
               <div className="side-foot">
                 {toast && <p className="toast">{toast}</p>}
+                <button className="hamburger" aria-label="저장한 도면" title="저장한 도면" onClick={openSaved}>
+                  <svg width="16" height="16" viewBox="0 0 24 24" aria-hidden="true">
+                    <path d="M4 7h16M4 12h16M4 17h16" stroke="currentColor" strokeWidth="2" strokeLinecap="round" />
+                  </svg>
+                </button>
                 <button className="btn" onClick={undo}>
                   실행 취소
                 </button>
@@ -1077,14 +1082,9 @@ export default function App() {
               {docView ? "지적도만 보기" : "문서형식으로 보기"}
             </button>
           )}
+          <div className="pages">
           <div className="page" id="sheet">
-            <input className="doc-no" value={docNo} onChange={(e) => setDocNo(e.target.value)} placeholder="문서번호 (예: VM0-2612-041A)" aria-label="문서번호" />
-            <h2 className="page-title">지적 및 건물개황도</h2>
-            <div className="page-bar top" />
-            <div className="loc">
-              <div className="loc-k">소 재 지</div>
-              <input className="loc-v" value={loc} onChange={(e) => setLoc(e.target.value)} placeholder="소재지를 입력하세요" aria-label="소재지" />
-            </div>
+            {pageHead}
             <div className="a4">
             <div className="a4-row r-north">
               <NorthArrow />
@@ -1122,17 +1122,34 @@ export default function App() {
             </div>
             </div>
             <div className="page-bar bottom" />
+            {docView && (
+              <div className="sheet-actions">
+                <button className="btn-sm" onClick={exportPng}>
+                  PNG 다운로드
+                </button>
+                <button className="btn-sm" onClick={exportPdf}>
+                  PDF 내보내기
+                </button>
+              </div>
+            )}
           </div>
+          {docView &&
+            Array.from({ length: extraPages }, (_, i) => (
+              <div className="page" key={i}>
+                {pageHead}
+                <div className="a4 a4-empty" />
+                <div className="page-bar bottom" />
+                <button className="page-remove" onClick={() => setExtraPages((n) => n - 1)} aria-label={`${i + 2}쪽 양식 삭제`} title="이 양식 삭제">
+                  <Cross />
+                </button>
+              </div>
+            ))}
           {docView && (
-            <div className="sheet-actions">
-              <button className="btn-sm" onClick={exportPng}>
-                PNG 다운로드
-              </button>
-              <button className="btn-sm" onClick={exportPdf}>
-                PDF 내보내기
-              </button>
-            </div>
+            <button className="page-add" onClick={() => setExtraPages((n) => n + 1)} aria-label="양식 추가" title="오른쪽에 양식 추가">
+              <Plus />
+            </button>
           )}
+          </div>
         </main>
       </div>
     </div>
