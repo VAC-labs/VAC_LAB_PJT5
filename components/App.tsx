@@ -5,7 +5,7 @@ import Logo from "./Logo";
 import MenuDrawer from "./MenuDrawer";
 import { HEADER_NOTE } from "@/lib/menu";
 import { FETCH_PAD, H, W, extent, fitView, project, remap, type View } from "@/lib/geo";
-import { KIND_LABEL, STYLE, Sketch, TEXT_COLOR, orientedBox, rerotate, rotatedRect, serial } from "@/lib/sketch";
+import { KIND_LABEL, STYLE, Sketch, orientedBox, rerotate, rotatedRect, serial } from "@/lib/sketch";
 import { renderSheet, summaryLines, type LegendKey } from "@/lib/sheet";
 import { savedSketches, sketchName, writeSketches, type SavedSketch } from "@/lib/saved";
 import type { Item, ParcelResponse, Pt } from "@/lib/types";
@@ -17,6 +17,14 @@ type Form = "rect" | "poly";
 type Fill = "none" | "hatch";
 type Mode = "none" | "draw" | "line" | "text" | "roads";
 type LonLat = [number, number];
+
+/** 글씨 색상: 검정·빨강·파랑·초록 */
+const TEXT_COLORS: [string, string][] = [
+  ["#111111", "검은색"],
+  ["#ed2224", "빨간색"],
+  ["#1362fb", "파란색"],
+  ["#16a34a", "초록색"],
+];
 
 const LEGENDS: LegendKey[][] = [
   ["parcel", "building", "extra"],
@@ -148,7 +156,7 @@ export default function App() {
   // 텍스트 표시
   const [label, setLabel] = useState("");
   const [font, setFont] = useState(22);
-  const [tcolor, setTcolor] = useState(TEXT_COLOR);
+  const [tcolor, setTcolor] = useState(TEXT_COLORS[0][0]);
   // 범례 선택
   const [legend, setLegend] = useState<LegendKey[]>([]);
   // 오른쪽: 지적도만 보기 / 문서형식
@@ -380,7 +388,7 @@ export default function App() {
     else if (o.kind === "text") {
       setLabel(o.text || "");
       setFont(o.font || 22);
-      setTcolor(o.color || TEXT_COLOR);
+      setTcolor(o.color || TEXT_COLORS[0][0]);
     }
     setEditing(o);
     s.selected = o;
@@ -950,7 +958,20 @@ export default function App() {
                         </option>
                       ))}
                     </select>
-                    <input type="color" className="color-pick" value={tcolor} onChange={(e) => setTcolor(e.target.value)} aria-label="글씨 색상" title="글씨 색상" />
+                    <div className="tcolors" role="radiogroup" aria-label="글씨 색상">
+                      {TEXT_COLORS.map(([c, name]) => (
+                        <button
+                          key={c}
+                          role="radio"
+                          aria-checked={tcolor === c}
+                          aria-label={name}
+                          title={name}
+                          className={tcolor === c ? "on" : ""}
+                          style={{ ["--c" as string]: c }}
+                          onClick={() => setTcolor(c)}
+                        />
+                      ))}
+                    </div>
                     {editingT ? (
                       doneBtn
                     ) : (

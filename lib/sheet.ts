@@ -15,6 +15,8 @@ const PAD = 5 * S;
 const TEXT_PAD_Y = 10 * S;
 const TEXT_PAD_X = 50 * S;
 const LINE = "#d1d5db";
+/** 진한 회색 (범례 외곽선, 지적도 행 위아래 구분선) */
+const DARK = "#4b5563";
 const INK = "#3e3a39";
 const FONT = "Pretendard, sans-serif";
 
@@ -114,17 +116,16 @@ export function renderSheet(map: HTMLCanvasElement, summary: string[], memo: str
   // 3행: 텍스트 박스 (상하 10px · 좌우 50px 여백, 좌측 상단 정렬)
   {
     const x = TEXT_PAD_X, y = ys[2] + TEXT_PAD_Y, w = SHEET_W - TEXT_PAD_X * 2, h = ys[3] - ys[2] - TEXT_PAD_Y * 2;
-    g.strokeStyle = LINE;
-    g.lineWidth = 2;
-    g.strokeRect(x, y, w, h);
     g.fillStyle = INK;
     g.font = `400 22px ${FONT}`;
     g.textAlign = "left";
     g.textBaseline = "top";
     const lh = 34;
-    const lines = [...summary.flatMap((l) => wrap(g, l, w - 36)), ...(memo ? wrap(g, memo, w - 36) : [])];
-    const max = Math.floor((h - 28) / lh);
-    lines.slice(0, max).forEach((l, i) => g.fillText(l, x + 18, y + 16 + i * lh));
+    // 텍스트박스 안쪽 여백: 상하 18px · 좌우 22px (화면 기준), 테두리 없음
+    const px = 22 * S, py = 18 * S;
+    const lines = [...summary.flatMap((l) => wrap(g, l, w - px * 2)), ...(memo ? wrap(g, memo, w - px * 2) : [])];
+    const max = Math.floor((h - py * 2) / lh);
+    lines.slice(0, max).forEach((l, i) => g.fillText(l, x + px, y + py + i * lh));
   }
 
   // 4행: 범례
@@ -133,8 +134,8 @@ export function renderSheet(map: HTMLCanvasElement, summary: string[], memo: str
     const headW = w * 0.13;
     g.fillStyle = "#f2f2f2";
     g.fillRect(x, y, headW, h);
-    // 범례 외곽선: 검은색 2px (화면 기준)
-    g.strokeStyle = "#000";
+    // 범례 외곽선: 진한 회색 2px (화면 기준)
+    g.strokeStyle = DARK;
     g.lineWidth = 2 * S;
     g.strokeRect(x + S, y + S, w - 2 * S, h - 2 * S);
     g.strokeStyle = LINE;
@@ -166,7 +167,17 @@ export function renderSheet(map: HTMLCanvasElement, summary: string[], memo: str
     });
   }
 
-  // 바깥 테두리 (행 구분선 없음)
+  // 지적도 행 위아래 구분선: 진한 회색 2px
+  g.strokeStyle = DARK;
+  g.lineWidth = 2 * S;
+  for (const y of [ys[1], ys[2]]) {
+    g.beginPath();
+    g.moveTo(0, y);
+    g.lineTo(SHEET_W, y);
+    g.stroke();
+  }
+
+  // 바깥 테두리
   g.strokeStyle = LINE;
   g.lineWidth = 2;
   g.strokeRect(1, 1, SHEET_W - 2, SHEET_H - 2);
