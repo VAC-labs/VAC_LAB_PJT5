@@ -7,7 +7,8 @@ export type LegendKey = "parcel" | "building" | "extra" | "road" | "bline" | "pl
 /** 화면 양식은 페이지 폭 794 단위(u)로 배치 — PNG 는 가운데 박스만 같은 숫자로 그림 */
 const FONT = "Pretendard, sans-serif";
 const GRAY = "#808080";
-const DARK = "#4b5563";
+/** 지적도 위아래 구분선·범례 외곽선 */
+const LIGHT = "#dddddd";
 
 /** 가운데 박스와 그 안의 행 (단위 u) */
 const BOX = { x: 77, y: 258, w: 638, h: 720 };
@@ -116,7 +117,8 @@ export function renderBox(map: HTMLCanvasElement, o: { memo: string; legend: Leg
 
   // 3행: 텍스트 (좌측 상단)
   {
-    const x = bx + u(40) + u(18), y = ys[2] + u(10) + u(14), w = bw - u(80) - u(36), h = ys[3] - ys[2] - u(20) - u(28);
+    // 행 여백 25·55 + 글상자 안쪽 14·8 (화면과 같음)
+    const x = bx + u(55) + u(8), y = ys[2] + u(25) + u(14), w = bw - u(110) - u(16), h = ys[3] - ys[2] - u(50) - u(28);
     g.fillStyle = "#222";
     g.font = `400 ${u(13)}px ${FONT}`;
     g.textAlign = "left";
@@ -139,7 +141,7 @@ export function renderBox(map: HTMLCanvasElement, o: { memo: string; legend: Leg
     g.moveTo(x + headW, y);
     g.lineTo(x + headW, y + h);
     g.stroke();
-    g.strokeStyle = DARK;
+    g.strokeStyle = LIGHT;
     g.lineWidth = u(1);
     g.strokeRect(x + u(0.5), y + u(0.5), w - u(1), h - u(1));
     g.fillStyle = "#555";
@@ -168,7 +170,7 @@ export function renderBox(map: HTMLCanvasElement, o: { memo: string; legend: Leg
   g.strokeStyle = GRAY;
   g.lineWidth = u(1);
   g.strokeRect(u(0.5), u(0.5), bw - u(1), bh - u(1));
-  g.strokeStyle = DARK;
+  g.strokeStyle = LIGHT;
   for (const y of [ys[1], ys[2]]) {
     g.beginPath();
     g.moveTo(bx, y);

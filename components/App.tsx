@@ -17,6 +17,39 @@ type Form = "rect" | "poly";
 type Fill = "none" | "hatch";
 type Mode = "none" | "draw" | "line" | "text" | "roads";
 type LonLat = [number, number];
+/** 추가 양식: 레이아웃(1×2 / 2×2)을 고른 뒤 칸마다 이미지(80%)와 설명(20%) */
+type Layout = "1x2" | "2x2";
+interface Cell {
+  img?: string;
+  text: string;
+}
+interface ExtraPage {
+  layout: Layout | null;
+  cells: Cell[];
+}
+const cellCount = (l: Layout) => (l === "1x2" ? 2 : 4);
+
+/** 첨부 이미지를 긴 변 1600px JPEG 로 줄임 (브라우저 저장 공간 절약) */
+function shrinkImage(file: File): Promise<string> {
+  return new Promise((resolve, reject) => {
+    const url = URL.createObjectURL(file);
+    const im = new Image();
+    im.onload = () => {
+      const k = Math.min(1, 1600 / Math.max(im.width, im.height));
+      const cv = document.createElement("canvas");
+      cv.width = Math.round(im.width * k);
+      cv.height = Math.round(im.height * k);
+      const g = cv.getContext("2d")!;
+      g.fillStyle = "#fff";
+      g.fillRect(0, 0, cv.width, cv.height);
+      g.drawImage(im, 0, 0, cv.width, cv.height);
+      URL.revokeObjectURL(url);
+      resolve(cv.toDataURL("image/jpeg", 0.85));
+    };
+    im.onerror = () => (URL.revokeObjectURL(url), reject(new Error("이미지를 읽을 수 없습니다.")));
+    im.src = url;
+  });
+}
 
 /** 글씨 색상: 검정·빨강·파랑·초록 */
 const TEXT_COLORS: [string, string][] = [
@@ -173,8 +206,10 @@ export default function App() {
   const [memo, setMemo] = useState("");
   // A4 양식: 문서번호, 소재지
   const [docNo, setDocNo] = useState("");
-  /** 오른쪽에 추가한 양식 수 (가운데 박스는 비어 있음) */
-  const [extraPages, setExtraPages] = useState(0);
+  /** 오른쪽에 추가한 양식 */
+  const [extraPages, setExtraPages] = useState<ExtraPage[]>([]);
+  /** 오른쪽 영역 확대 배율 */
+  const [zoom, setZoom] = useState(1);
 
   const toItem = useRef<(pts: Pt[], done?: boolean) => Item | null>(() => null);
   toItem.current = (pts, done) => {
@@ -199,7 +234,8 @@ export default function App() {
     const cv = canvas.current;
     if (!cv) return;
     const r = cv.getBoundingClientRect();
-    const dpr = window.devicePixelRatio || 1;
+    // 크게 확대해도 캔버스가 너무 커지지 않도록 긴 변 4096px 까지
+    const dpr = Math.min(window.devicePixelRatio || 1, 4096 / Math.max(1, r.width, r.height));
     const w = Math.max(1, Math.round(r.width * dpr)), h = Math.max(1, Math.round(r.height * dpr));
     if (cv.width !== w || cv.height !== h) (cv.width = w), (cv.height = h);
     render();
@@ -635,7 +671,9 @@ export default function App() {
     setAddress(p.address || "");
     setMemo(p.memo || "");
     setDocNo(p.docNo || "");
-    setExtraPages(p.extraPages || 0);
+    setExtraPages(
+      Array.isArray(p.extraPages) ? (p.extraPages as ExtraPage[]) : Array.from({ length: Number(p.extraPages) || 0 }, () => ({ layout: null, cells: [] }))
+    );
     prevAuto.current = Object.fromEntries(summaryLines(s.items).map((l) => [l.split(" :")[0], l]));
     setLegend((p.legend || []) as LegendKey[]);
     setPending(null);
@@ -668,26 +706,37 @@ export default function App() {
   };
 
   /* ── 내보내기 ── */
+  /** 내보내기 전 확인: 저장한 도면이어야 함 (파일 이름에 문서번호 사용) */
+  const readyToExport = () => {
+    if (!s) return false;
+    if (s.pts.length) return alert("그리던 도형을 먼저 완료해주세요 (Enter)."), false;
+    if (!currentId.current || !docNo.trim()) return alert("도면을 먼저 저장해주세요.\n[도면 저장]에서 입력한 문서번호가 파일 이름에 쓰입니다."), false;
+    return true;
+  };
+  const fileBase = () => `${safeName(docNo)} 지적 및 건물개황도`;
+
   const exportPng = () => {
-    if (!s) return;
-    if (s.pts.length) return alert("그리던 도형을 먼저 완료해주세요 (Enter).");
+    if (!s || !readyToExport()) return;
     const off = document.createElement("canvas");
     off.width = W * 2;
     off.height = H * 2;
     s.render(undefined, off, { clean: true });
     const out = renderBox(off, { memo, legend });
-    saveFile(out.toDataURL("image/png"), `지적및건물개황도_${safeName(parcels[0]?.label || "도면")}.png`);
+    saveFile(out.toDataURL("image/png"), `${fileBase()}.png`);
   };
 
   const exportPdf = () => {
     const cv = canvas.current;
-    if (!s || !cv) return;
-    if (s.pts.length) return alert("그리던 도형을 먼저 완료해주세요 (Enter).");
+    if (!s || !cv || !readyToExport()) return;
+    // 모든 양식을 PDF 한 파일로 (브라우저 인쇄 → PDF로 저장). 파일 이름 = 문서 제목
     const r = cv.getBoundingClientRect();
     cv.width = 2400;
     cv.height = Math.round((2400 * r.height) / r.width);
     s.render(undefined, undefined, { clean: true });
+    const title = document.title;
+    document.title = fileBase();
     window.print();
+    document.title = title;
     sizeCanvas();
   };
 
@@ -726,6 +775,100 @@ export default function App() {
     <button className="icon-btn ready" onClick={() => endEdit()} aria-label="수정 완료" title="수정 완료 (Enter)">
       <Check />
     </button>
+  );
+
+  /* ── 추가 양식 ── */
+  const updatePage = (i: number, fn: (p: ExtraPage) => ExtraPage) => setExtraPages((ps) => ps.map((p, j) => (j === i ? fn(p) : p)));
+  const setLayout = (i: number, layout: Layout) =>
+    updatePage(i, (p) => ({ layout, cells: Array.from({ length: cellCount(layout) }, (_, k) => p.cells[k] ?? { text: "" }) }));
+  const setCell = (i: number, k: number, c: Partial<Cell>) => updatePage(i, (p) => ({ ...p, cells: p.cells.map((x, j) => (j === k ? { ...x, ...c } : x)) }));
+  const attach = async (i: number, k: number, file?: File) => {
+    if (!file) return;
+    if (!file.type.startsWith("image/")) return alert("이미지 파일만 첨부할 수 있습니다.");
+    try {
+      setCell(i, k, { img: await shrinkImage(file) });
+    } catch (e) {
+      alert(e instanceof Error ? e.message : "이미지를 첨부하지 못했습니다.");
+    }
+  };
+
+  const extraPage = (p: ExtraPage, i: number) => (
+    <div className="page" key={i}>
+      {pageHead}
+      <div className={`a4 extra-box ${p.layout ? `lay-${p.layout}` : "lay-none"}`}>
+        {!p.layout ? (
+          <div className="layout-pick">
+            <strong>레이아웃을 고르세요</strong>
+            <div>
+              <button onClick={() => setLayout(i, "1x2")} aria-label="1×2 레이아웃">
+                <span className="lp lp-1x2">
+                  <i />
+                  <i />
+                </span>
+                1 × 2
+              </button>
+              <button onClick={() => setLayout(i, "2x2")} aria-label="2×2 레이아웃">
+                <span className="lp lp-2x2">
+                  <i />
+                  <i />
+                  <i />
+                  <i />
+                </span>
+                2 × 2
+              </button>
+            </div>
+          </div>
+        ) : (
+          p.cells.map((c, k) => (
+            <div className="cell" key={k}>
+              <label
+                className={`cell-img ${c.img ? "has" : ""}`}
+                onDragOver={(e) => e.preventDefault()}
+                onDrop={(e) => {
+                  e.preventDefault();
+                  attach(i, k, e.dataTransfer.files[0]);
+                }}
+              >
+                {c.img ? <img src={c.img} alt={c.text || `이미지 ${k + 1}`} /> : <span>클릭하거나 끌어 놓아 이미지 첨부</span>}
+                <input
+                  type="file"
+                  accept="image/*"
+                  hidden
+                  onChange={(e) => {
+                    attach(i, k, e.target.files?.[0]);
+                    e.target.value = "";
+                  }}
+                />
+              </label>
+              {c.img && (
+                <button className="cell-clear" onClick={() => setCell(i, k, { img: undefined })} aria-label="이미지 삭제" title="이미지 삭제">
+                  <Cross />
+                </button>
+              )}
+              <div className="cell-text">
+                <textarea value={c.text} onChange={(e) => setCell(i, k, { text: e.target.value })} placeholder="설명" aria-label={`${k + 1}번 설명`} />
+                <div className="cell-print">{c.text}</div>
+              </div>
+            </div>
+          ))
+        )}
+      </div>
+      <div className="page-bar bottom" />
+      <div className="page-tools">
+        {p.layout && (
+          <span className="lay-switch" role="group" aria-label="레이아웃">
+            {(["1x2", "2x2"] as Layout[]).map((l) => (
+              <button key={l} className={p.layout === l ? "on" : ""} onClick={() => setLayout(i, l)}>
+                {l.replace("x", " × ")}
+              </button>
+            ))}
+          </span>
+        )}
+        <button className="page-remove" onClick={() => setExtraPages((ps) => ps.filter((_, j) => j !== i))} aria-label={`${i + 2}쪽 양식 삭제`} title="이 양식 삭제">
+          <Cross />
+        </button>
+      </div>
+    </div>
   );
 
   /** 양식 머리: 문서번호·제목·띠·소재지 (수정 불가) */
@@ -1076,7 +1219,22 @@ export default function App() {
           )}
         </aside>
 
-        <main className={`workspace ${docView ? "doc" : "full"} ${hasMap ? "" : "empty"}`}>
+        <main className={`workspace ${docView ? "doc" : "full"} ${hasMap ? "" : "empty"}`} style={{ ["--zoom" as string]: zoom }}>
+          {hasMap && (
+            <div className="zoom" role="group" aria-label="화면 확대">
+              <button onClick={() => setZoom((z) => Math.min(3, Math.round((z + 0.25) * 100) / 100))} aria-label="확대" disabled={zoom >= 3}>
+                <Plus />
+              </button>
+              <button className="zoom-val" onClick={() => setZoom(1)} title="원래 크기로">
+                {Math.round(zoom * 100)}%
+              </button>
+              <button onClick={() => setZoom((z) => Math.max(0.5, Math.round((z - 0.25) * 100) / 100))} aria-label="축소" disabled={zoom <= 0.5}>
+                <svg width="16" height="16" viewBox="0 0 24 24" aria-hidden="true">
+                  <path d="M5 12h14" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round" />
+                </svg>
+              </button>
+            </div>
+          )}
           {!hasMap && (
             <div className="empty-state">
               <svg width="44" height="44" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.2" strokeLinejoin="round" aria-hidden="true">
@@ -1143,19 +1301,9 @@ export default function App() {
               </div>
             )}
           </div>
-          {docView &&
-            Array.from({ length: extraPages }, (_, i) => (
-              <div className="page" key={i}>
-                {pageHead}
-                <div className="a4 a4-empty" />
-                <div className="page-bar bottom" />
-                <button className="page-remove" onClick={() => setExtraPages((n) => n - 1)} aria-label={`${i + 2}쪽 양식 삭제`} title="이 양식 삭제">
-                  <Cross />
-                </button>
-              </div>
-            ))}
+          {docView && extraPages.map(extraPage)}
           {docView && (
-            <button className="page-add" onClick={() => setExtraPages((n) => n + 1)} aria-label="양식 추가" title="오른쪽에 양식 추가">
+            <button className="page-add" onClick={() => setExtraPages((ps) => [...ps, { layout: null, cells: [] }])} aria-label="양식 추가" title="오른쪽에 양식 추가">
               <Plus />
             </button>
           )}

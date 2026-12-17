@@ -13,7 +13,8 @@ export interface SavedSketch {
   items: Item[];
   docNo?: string;
   loc?: string;
-  extraPages?: number;
+  /** 추가 양식 (예전 저장본은 개수) */
+  extraPages?: number | { layout: string | null; cells: { img?: string; text: string }[] }[];
 }
 
 const KEY = "vac-lab-cadastral-sketches";
