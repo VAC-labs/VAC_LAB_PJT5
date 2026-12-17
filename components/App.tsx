@@ -576,10 +576,20 @@ export default function App() {
     setTimeout(() => setToast(""), 2200);
   };
 
-  const save = () => {
+  /** [도면 저장] → 문서번호 입력 창 */
+  const [saveAsk, setSaveAsk] = useState<string | null>(null);
+  const askSave = () => {
     if (!s) return;
     if (!items.length) return alert("저장할 내용이 없습니다.");
     if (editing) endEdit();
+    setSaveAsk(docNo);
+  };
+
+  const save = (no: string) => {
+    if (!s) return;
+    const docNo = no.trim();
+    setDocNo(docNo);
+    setSaveAsk(null);
     const list = savedSketches();
     const cur = list.find((p) => p.id === currentId.current);
     const entry: SavedSketch = {
@@ -760,7 +770,7 @@ export default function App() {
                   <div key={p.id} className={"saved-entry" + (p.id === currentId.current ? " current" : "")}>
                     <button className="saved-open" onClick={() => openProject(p)}>
                       <span>{p.name}</span>
-                      <small>{p.items.filter((o) => o.kind === "parcel").length}필지</small>
+                      <small>{[p.docNo, `${p.items.filter((o) => o.kind === "parcel").length}필지`].filter(Boolean).join(" · ")}</small>
                     </button>
                     <button className="saved-remove" aria-label={`${p.name} 삭제`} onClick={() => deleteProject(p)}>
                       ×
@@ -1058,7 +1068,7 @@ export default function App() {
                 <button className="btn" onClick={undo}>
                   실행 취소
                 </button>
-                <button className="btn-primary" onClick={save}>
+                <button className="btn-primary" onClick={askSave}>
                   도면 저장
                 </button>
               </div>
@@ -1152,6 +1162,37 @@ export default function App() {
           </div>
         </main>
       </div>
+
+      {saveAsk !== null && (
+        <div className="modal-root" onMouseDown={(e) => e.target === e.currentTarget && setSaveAsk(null)}>
+          <form
+            className="modal"
+            role="dialog"
+            aria-modal="true"
+            aria-labelledby="save-title"
+            onSubmit={(e) => {
+              e.preventDefault();
+              if (saveAsk.trim()) save(saveAsk);
+            }}
+            onKeyDown={(e) => e.key === "Escape" && setSaveAsk(null)}
+          >
+            <strong id="save-title">도면 저장</strong>
+            <label>
+              <span>문서번호</span>
+              <input autoFocus value={saveAsk} onChange={(e) => setSaveAsk(e.target.value)} placeholder="예: VM0-2612-041A" />
+            </label>
+            <p>입력한 문서번호가 양식 왼쪽 위에 표시됩니다.</p>
+            <div className="modal-actions">
+              <button type="button" className="btn" onClick={() => setSaveAsk(null)}>
+                취소
+              </button>
+              <button type="submit" className="btn-primary" disabled={!saveAsk.trim()}>
+                저장
+              </button>
+            </div>
+          </form>
+        </div>
+      )}
     </div>
   );
 }

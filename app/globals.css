@@ -395,3 +395,16 @@ a.drawer-item:hover .drawer-arrow { color: var(--blue); transform: translateX(3p
   .workspace.doc { overflow: visible; }
 }
 .workspace.doc .view-toggle { position: fixed; top: 76px; right: 20px; }
+
+/* 도면 저장: 문서번호 입력 창 */
+.modal-root { position: fixed; inset: 0; z-index: 200; background: rgba(15, 23, 42, .4); display: grid; place-items: center; }
+.modal { width: 360px; background: #fff; border-radius: 10px; padding: 20px; box-shadow: 0 20px 50px rgba(0,0,0,.25); display: grid; gap: 12px; }
+.modal strong { font-size: 16px; }
+.modal label { display: grid; gap: 6px; }
+.modal label span { font-size: 12.5px; color: var(--muted); }
+.modal input { height: 40px; padding: 0 12px; border: 1px solid #d1d5db; border-radius: 6px; font-size: 14px; }
+.modal input:focus { outline: none; border-color: var(--blue); box-shadow: 0 0 0 3px rgba(21,101,245,.12); }
+.modal p { margin: -4px 0 0; font-size: 12px; color: var(--muted); }
+.modal-actions { display: flex; justify-content: flex-end; gap: 6px; margin-top: 4px; }
+.modal-actions .btn, .modal-actions .btn-primary { height: 36px; padding: 0 16px; font-size: 13px; }
+@media print { .modal-root { display: none !important; } }
