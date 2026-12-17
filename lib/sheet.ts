@@ -7,8 +7,8 @@ export type LegendKey = "parcel" | "building" | "extra" | "road" | "bline" | "pl
 /** A4 세로 150dpi */
 export const SHEET_W = 1240;
 export const SHEET_H = 1754;
-/** 방위 15 / 지적도 50 / 텍스트 20 / 범례 10 (합계 기준 비율) */
-const ROWS = [15, 50, 20, 10];
+/** 방위 10 / 지적도 50 / 텍스트 25 / 범례 10 (합계 기준 비율) */
+const ROWS = [10, 50, 25, 10];
 /** 화면 px → 내보내기 px (화면 시트 폭 약 794px 기준) */
 const S = SHEET_W / 794;
 const PAD = 5 * S;
@@ -78,7 +78,7 @@ export function renderSheet(map: HTMLCanvasElement, summary: string[], memo: str
   for (const r of ROWS) ys.push(ys[ys.length - 1] + (r / sum) * SHEET_H);
 
   // 1행: 방위 (좌측)
-  const cx = 70, top = (ys[0] + ys[1]) / 2 - 62;
+  const cx = 70, top = (ys[0] + ys[1]) / 2 - 58;
   g.fillStyle = INK;
   g.font = `700 30px ${FONT}`;
   g.textAlign = "center";
@@ -133,9 +133,12 @@ export function renderSheet(map: HTMLCanvasElement, summary: string[], memo: str
     const headW = w * 0.13;
     g.fillStyle = "#f2f2f2";
     g.fillRect(x, y, headW, h);
+    // 범례 외곽선: 검은색 2px (화면 기준)
+    g.strokeStyle = "#000";
+    g.lineWidth = 2 * S;
+    g.strokeRect(x + S, y + S, w - 2 * S, h - 2 * S);
     g.strokeStyle = LINE;
     g.lineWidth = 2;
-    g.strokeRect(x, y, w, h);
     g.beginPath();
     g.moveTo(x + headW, y);
     g.lineTo(x + headW, y + h);
@@ -163,15 +166,9 @@ export function renderSheet(map: HTMLCanvasElement, summary: string[], memo: str
     });
   }
 
-  // 행 구분선과 바깥 테두리
+  // 바깥 테두리 (행 구분선 없음)
   g.strokeStyle = LINE;
   g.lineWidth = 2;
-  for (const y of ys.slice(1, -1)) {
-    g.beginPath();
-    g.moveTo(0, y);
-    g.lineTo(SHEET_W, y);
-    g.stroke();
-  }
   g.strokeRect(1, 1, SHEET_W - 2, SHEET_H - 2);
   return cv;
 }

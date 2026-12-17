@@ -372,6 +372,21 @@ export function rotatedRect(a: Pt, b: Pt, deg: number): Pt[] {
   return [a, [a[0] + u[0] * pu, a[1] + u[1] * pu], b, [a[0] + v[0] * pv, a[1] + v[1] * pv]];
 }
 
+/**
+ * 사각형 각도만 바꾸기: 가로·세로 길이는 그대로 두고 가운데를 중심으로 회전
+ * (pts 는 rotatedRect 순서: 0→1 이 가로, 1→2 가 세로)
+ */
+export function rerotate(pts: Pt[], from: number, to: number): Pt[] {
+  const t0 = (from * Math.PI) / 180, t1 = (to * Math.PI) / 180;
+  const u0: Pt = [Math.cos(t0), Math.sin(t0)], v0: Pt = [-Math.sin(t0), Math.cos(t0)];
+  const w = (pts[1][0] - pts[0][0]) * u0[0] + (pts[1][1] - pts[0][1]) * u0[1];
+  const h = (pts[2][0] - pts[1][0]) * v0[0] + (pts[2][1] - pts[1][1]) * v0[1];
+  const cx = (pts[0][0] + pts[2][0]) / 2, cy = (pts[0][1] + pts[2][1]) / 2;
+  const u: Pt = [Math.cos(t1), Math.sin(t1)], v: Pt = [-Math.sin(t1), Math.cos(t1)];
+  const at = (a: number, b: number): Pt => [cx + u[0] * a + v[0] * b, cy + u[1] * a + v[1] * b];
+  return [at(-w / 2, -h / 2), at(w / 2, -h / 2), at(w / 2, h / 2), at(-w / 2, h / 2)];
+}
+
 /** 다각형의 가장 긴 변 방향(도, -90~90) */
 export function mainAngle(r: Pt[]): number {
   let best = 0, len = 0;

@@ -5,7 +5,7 @@ import Logo from "./Logo";
 import MenuDrawer from "./MenuDrawer";
 import { HEADER_NOTE } from "@/lib/menu";
 import { FETCH_PAD, H, W, extent, fitView, project, remap, type View } from "@/lib/geo";
-import { KIND_LABEL, STYLE, Sketch, TEXT_COLOR, orientedBox, rotatedRect, serial } from "@/lib/sketch";
+import { KIND_LABEL, STYLE, Sketch, TEXT_COLOR, orientedBox, rerotate, rotatedRect, serial } from "@/lib/sketch";
 import { renderSheet, summaryLines, type LegendKey } from "@/lib/sheet";
 import { savedSketches, sketchName, writeSketches, type SavedSketch } from "@/lib/saved";
 import type { Item, ParcelResponse, Pt } from "@/lib/types";
@@ -148,6 +148,7 @@ export default function App() {
   // 텍스트 표시
   const [label, setLabel] = useState("");
   const [font, setFont] = useState(22);
+  const [tcolor, setTcolor] = useState(TEXT_COLOR);
   // 범례 선택
   const [legend, setLegend] = useState<LegendKey[]>([]);
   // 오른쪽: 지적도만 보기 / 문서형식
@@ -160,8 +161,7 @@ export default function App() {
     const base = { kind: bkind, ...styleOf(bkind), fill, form, angle: form === "rect" ? angle : undefined } as const;
     if (form === "rect") {
       if (pts.length < 2) return null;
-      const a = pts[0], b = pts[pts.length - 1];
-      return { ...base, shape: "poly", pts: rotatedRect(a, b, angle), src: [a, b] };
+      return { ...base, shape: "poly", pts: rotatedRect(pts[0], pts[pts.length - 1], angle) };
     }
     return { ...base, shape: "poly", pts, preview: !done };
   };
@@ -203,14 +203,18 @@ export default function App() {
     if (o.kind === "building" || o.kind === "extra") {
       Object.assign(o, { kind: bkind, ...styleOf(bkind), fill });
       if (form === "rect") {
-        if (o.form !== "rect" || !o.src) o.src = orientedBox(o.pts, angle);
-        Object.assign(o, { form: "rect", angle, pts: rotatedRect(o.src[0], o.src[1], angle) });
+        // 다각형 → 사각형: 감싸는 사각형으로. 사각형 각도 변경: 가로·세로 고정, 가운데 기준 회전
+        if (o.form !== "rect" || o.pts.length !== 4) {
+          const [a, b] = orientedBox(o.pts, angle);
+          o.pts = rotatedRect(a, b, angle);
+        } else if ((o.angle ?? 0) !== angle) o.pts = rerotate(o.pts, o.angle ?? 0, angle);
+        Object.assign(o, { form: "rect", angle });
       } else if (o.form === "rect") Object.assign(o, { form: "poly", angle: undefined });
     } else if (o.kind === "bline" || o.kind === "plan") Object.assign(o, { kind: lkind, ...styleOf(lkind) });
-    else if (o.kind === "text" && label.trim()) Object.assign(o, { text: label.trim(), font });
+    else if (o.kind === "text" && label.trim()) Object.assign(o, { text: label.trim(), font, color: tcolor });
     render();
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [bkind, form, fill, angle, lkind, label, font, mode, editing, render]);
+  }, [bkind, form, fill, angle, lkind, label, font, tcolor, mode, editing, render]);
 
   const items = s?.items ?? [];
   const parcels = items.filter((o) => o.kind === "parcel");
@@ -227,7 +231,8 @@ export default function App() {
   useEffect(() => {
     const next: Record<string, string> = {};
     for (const l of summary) next[l.split(" :")[0]] = l;
-    setMemo((m) => mergeSummary(m, prevAuto.current, next));
+    const prev = prevAuto.current; // 업데이트 함수는 나중에 실행되므로 지금 값을 잡아 둠
+    setMemo((m) => mergeSummary(m, prev, next));
     prevAuto.current = next;
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [summaryKey]);
@@ -375,6 +380,7 @@ export default function App() {
     else if (o.kind === "text") {
       setLabel(o.text || "");
       setFont(o.font || 22);
+      setTcolor(o.color || TEXT_COLOR);
     }
     setEditing(o);
     s.selected = o;
@@ -486,7 +492,7 @@ export default function App() {
     if (!s || mode === "roads" || mode === "none") return;
     const p = s.point(e);
     if (mode === "text") {
-      s.items.push({ kind: "text", shape: "poly", color: TEXT_COLOR, width: 1, alpha: 1, pts: [p], text: label.trim(), font });
+      s.items.push({ kind: "text", shape: "poly", color: tcolor, width: 1, alpha: 1, pts: [p], text: label.trim(), font });
       setMode("none");
       render();
       return;
@@ -742,6 +748,7 @@ export default function App() {
                     <input
                       value={address}
                       onChange={(e) => setAddress(e.target.value)}
+                      onFocus={() => setAddress("")}
                       onKeyDown={(e) => e.key === "Enter" && !e.nativeEvent.isComposing && lookup()}
                       placeholder="토지 주소를 입력해주세요."
                     />
@@ -943,6 +950,7 @@ export default function App() {
                         </option>
                       ))}
                     </select>
+                    <input type="color" className="color-pick" value={tcolor} onChange={(e) => setTcolor(e.target.value)} aria-label="글씨 색상" title="글씨 색상" />
                     {editingT ? (
                       doneBtn
                     ) : (
@@ -968,6 +976,7 @@ export default function App() {
                         row(
                           o,
                           <>
+                            <i className="tc" style={{ background: o.color }} />
                             <span>{o.text}</span>
                             <small>{o.font}px</small>
                           </>
