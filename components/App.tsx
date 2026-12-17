@@ -42,8 +42,10 @@ export default function App() {
 
   // 주소·상태
   const [address, setAddress] = useState("");
-  const [found, setFound] = useState<{ address: string; road: string; demo?: boolean } | null>(null);
-  const [status, setStatus] = useState<Msg>({ text: "주소를 조회하면 지적 경계와 같은 범위의 위성사진을 불러옵니다." });
+  const [found, setFound] = useState<{ address: string; demo?: boolean } | null>(null);
+  /** 오류·주의만 표시 (조회 완료 문구 없음) */
+  const [status, setStatus] = useState<Msg>({ text: "" });
+  const [loadMenu, setLoadMenu] = useState(false);
   const [busy, setBusy] = useState(false);
 
   // 편집 도구 (원본 기본값)
@@ -54,14 +56,7 @@ export default function App() {
   const [opacity, setOpacity] = useState(100);
   const [label, setLabel] = useState("");
   const [font, setFont] = useState(22);
-  const [notes, setNotes] = useState("");
   const [view, setView] = useState<ViewMode>("cad");
-
-  // 도로 추출
-  const [aligned, setAligned] = useState(false);
-  const [tol, setTol] = useState(24);
-  const [pickRoad, setPickRoad] = useState(false);
-  const [roadMsg, setRoadMsg] = useState<Msg>({ text: "위성사진 추출은 색상 기반 보조 기능입니다." });
 
   // Claude 건물 추출
   const [aiBusy, setAiBusy] = useState(false);
@@ -97,7 +92,7 @@ export default function App() {
     if (!q) return alert("주소를 입력해주세요.");
     if (!s) return;
     setBusy(true);
-    setStatus({ text: "주소 및 필지 조회 중…" });
+    setStatus({ text: "" });
     try {
       const res = await fetch("/api/parcels?" + new URLSearchParams({ address: q }));
       const data = (await res.json()) as ParcelResponse & { error?: string };
@@ -130,13 +125,11 @@ export default function App() {
             source: "공부상 도로",
           }))
         );
-      setFound({ address: data.address, road: data.roadAddress, demo: data.demo });
-      setAligned(false);
-      setPickRoad(false);
+      setFound({ address: data.address, demo: data.demo });
+      setAddress(data.address); // 검색창을 전체 지번 주소로
       setView("cad");
       s.view = "cad";
       render();
-      setStatus({ text: `필지 조회 완료 · 주변 ${data.parcels.length}필지 · 위성사진 불러오는 중…` });
       if (data.demo) {
         setStatus({ text: "API 키가 없어 예시 필지를 표시했습니다 (실제 지적자료 아님)." });
         return;
@@ -144,38 +137,16 @@ export default function App() {
       try {
         const sat = await buildSatellite(v);
         s.imgs.sat = sat.image;
-        setAligned(true);
         render();
-        setStatus({
-          text: `조회 완료 · 지적 경계와 위성사진 범위 일치${sat.missing ? ` (타일 ${sat.missing}/${sat.total}장 누락)` : ""} · 경계·지번은 원자료 확인 필요`,
-        });
+        if (sat.missing) setStatus({ text: `위성사진 타일 ${sat.missing}/${sat.total}장을 받지 못했습니다.`, error: true });
       } catch (e) {
-        setStatus({ text: `필지 조회 완료 · ${e instanceof Error ? e.message : "위성사진 실패"}`, error: true });
+        setStatus({ text: e instanceof Error ? e.message : "위성사진을 불러오지 못했습니다.", error: true });
       }
     } catch (e) {
       setStatus({ text: `API 조회 실패: ${e instanceof Error ? e.message : e} · 등록 도메인 및 인증키 확인 필요`, error: true });
     } finally {
       setBusy(false);
     }
-  };
-
-  /* ── 이미지 불러오기 ── */
-  const loadFile = (e: React.ChangeEvent<HTMLInputElement>, k: "cad" | "sat") => {
-    const f = e.target.files?.[0];
-    e.target.value = "";
-    if (!f || !s) return;
-    const r = new FileReader();
-    r.onload = async () => {
-      const im = await loadImage(String(r.result));
-      s.resetLayers(k === "cad");
-      if (k === "cad") (s.base = null), (s.mpp = null);
-      s.imgs[k] = im;
-      setAligned(false);
-      setView(k);
-      s.view = k;
-      render();
-    };
-    r.readAsDataURL(f);
   };
 
   /* ── 도구 ── */
@@ -209,15 +180,6 @@ export default function App() {
     if (!s) return;
     const p = s.point(e);
     if (p[0] < 0 || p[0] > W || p[1] < 0 || p[1] > H) return;
-    if (pickRoad) {
-      setPickRoad(false);
-      const err = s.floodRoad(p, tol);
-      setRoadMsg(err ? { text: err, error: true } : { text: "도로 후보 영역 표시 완료 · 건물/공터 오판독 여부 확인 필요" });
-      setView("cad");
-      s.view = "cad";
-      render();
-      return;
-    }
     if (kind === "text") {
       if (!label.trim()) return alert("텍스트를 입력해주세요.");
       s.items.push({ ...style.current(), pts: [p] });
@@ -235,37 +197,36 @@ export default function App() {
     if (s.pts.length) s.render((pts) => ({ ...style.current(), pts }));
   };
 
+  // 작업 메뉴 바깥 클릭 시 닫기
+  useEffect(() => {
+    if (!loadMenu) return;
+    const close = (e: MouseEvent) => {
+      if (!(e.target as HTMLElement).closest(".hamburger-wrap")) setLoadMenu(false);
+    };
+    document.addEventListener("mousedown", close);
+    return () => document.removeEventListener("mousedown", close);
+  }, [loadMenu]);
+
   // Enter = 도형 완료, Esc = 그리기 취소, Ctrl+Z = 실행 취소
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
       const t = e.target as HTMLElement;
       if (/INPUT|TEXTAREA|SELECT/.test(t.tagName)) return;
       if (e.key === "Enter") finish();
-      else if (e.key === "Escape" && s) (s.pts = []), (s.cursor = null), setPickRoad(false), render();
+      else if (e.key === "Escape" && s) (s.pts = []), (s.cursor = null), render();
       else if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "z") (e.preventDefault(), undo());
     };
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
   });
 
-  /* ── 도로 영역 추출 ── */
+  /* ── 공부상 도로 ── */
   const officialRoad = () => {
     if (!s) return;
-    if (!s.roadCandidates.length)
-      return setRoadMsg({ text: "조회된 도로 필지가 없습니다. 주소 조회 및 지목을 확인하세요.", error: true });
+    if (!s.roadCandidates.length) return alert("조회된 도로 필지가 없습니다. 주소 조회 및 지목을 확인하세요.");
     s.items = s.items.filter((o) => o.source !== "공부상 도로");
     s.items.unshift(...s.roadCandidates);
     render();
-    setRoadMsg({ text: `${s.roadCandidates.length}개 도로 경계 표시 · 공부상 도로이며 현황 확인 필요` });
-  };
-
-  const seedRoad = () => {
-    if (!s) return;
-    if (!s.imgs.sat || !s.hasCad() || !aligned) return alert("동일 범위의 지적도와 위성사진을 불러오고 정합 여부를 확인해주세요.");
-    s.pts = [];
-    setPickRoad(true);
-    setView("sat");
-    setRoadMsg({ text: "위성사진에서 도로 내부를 클릭하세요." });
   };
 
   /* ── Claude 건물 추출 ── */
@@ -321,7 +282,6 @@ export default function App() {
     if (!s) return;
     const data = {
       address,
-      notes,
       items: s.items,
       roadCandidates: s.roadCandidates,
       base: s.base,
@@ -338,7 +298,6 @@ export default function App() {
     try {
       const d = JSON.parse(await f.text());
       setAddress(d.address || "");
-      setNotes(d.notes || "");
       s.resetLayers();
       s.items = d.items || [];
       s.roadCandidates = d.roadCandidates || [];
@@ -346,22 +305,15 @@ export default function App() {
       s.mpp = d.mpp || null;
       s.imgs = {};
       for (const [k, v] of Object.entries(d.images || {})) s.imgs[k as "cad" | "sat"] = await loadImage(String(v));
-      setAligned(!!(s.base && s.imgs.sat));
       setFound(null);
+      setLoadMenu(false);
       setView("cad");
       s.view = "cad";
       render();
-      setStatus({ text: "저장 작업을 불러왔습니다." });
+      setStatus({ text: "" });
     } catch {
       alert("파일을 읽을 수 없습니다.");
     }
-  };
-
-  const clearAll = () => {
-    if (!s || !confirm("모든 표시를 삭제하시겠습니까?")) return;
-    s.items = [];
-    s.pts = [];
-    render();
   };
 
   /* ── 다운로드 (원본: 지적도 화면 기준) ── */
@@ -396,7 +348,6 @@ export default function App() {
       x.strokeRect(100, 330, 1200, 850);
       x.drawImage(c, 100, 330, 1200, 850);
       x.textAlign = "left";
-      notes.split("\n").forEach((l, i) => x.fillText(l, 120, 1250 + i * 40));
       (
         [
           ["#ed2224", "본건"],
@@ -420,8 +371,6 @@ export default function App() {
     render();
   };
 
-  const kakaoUrl = found ? "https://map.kakao.com/?q=" + encodeURIComponent(found.address) : "";
-
   return (
     <div className="app">
       <MenuDrawer open={menuOpen} onClose={() => setMenuOpen(false)} />
@@ -436,9 +385,29 @@ export default function App() {
 
       <div className="layout">
         <aside className="side">
-          {/* 주소 */}
+          {/* 주소 + 불러오기 메뉴 */}
           <section className="side-sec">
             <div className="searchbar">
+              <div className="hamburger-wrap">
+                <button
+                  className="hamburger"
+                  aria-label="작업 메뉴"
+                  aria-expanded={loadMenu}
+                  onClick={() => setLoadMenu((v) => !v)}
+                >
+                  <svg width="18" height="18" viewBox="0 0 24 24" aria-hidden="true">
+                    <path d="M4 7h16M4 12h16M4 17h16" stroke="currentColor" strokeWidth="2" strokeLinecap="round" />
+                  </svg>
+                </button>
+                {loadMenu && (
+                  <div className="pop-menu" role="menu">
+                    <label className="pop-item" role="menuitem">
+                      저장 작업 불러오기
+                      <input type="file" accept=".json" hidden onChange={restore} />
+                    </label>
+                  </div>
+                )}
+              </div>
               <input
                 value={address}
                 onChange={(e) => setAddress(e.target.value)}
@@ -449,56 +418,23 @@ export default function App() {
                 {busy ? "조회 중" : "조회"}
               </button>
             </div>
-            {found && (
-              <div className="found">
-                <strong>{found.address}</strong>
-                {found.road && <span>{found.road}</span>}
-                <a href={kakaoUrl} target="_blank" rel="noreferrer">
-                  카카오맵에서 보기 ↗
-                </a>
+            {(found?.demo || status.text) && (
+              <div className="status-row">
+                {found?.demo && <span className="demo">데모 데이터</span>}
+                {status.text && (
+                  <p className={`status ${status.error ? "error" : ""}`} role="status" aria-live="polite">
+                    {status.text}
+                  </p>
+                )}
               </div>
             )}
-            <div className="status-row">
-              {found?.demo && <span className="demo">데모 데이터</span>}
-              <p className={`status ${status.error ? "error" : ""}`} role="status" aria-live="polite">
-                {status.text}
-              </p>
-            </div>
-            <div className="file-btns">
-              <label className="btn-file">
-                지적도 이미지 불러오기
-                <input type="file" accept="image/*" hidden onChange={(e) => loadFile(e, "cad")} />
-              </label>
-              <label className="btn-file">
-                위성사진 불러오기
-                <input type="file" accept="image/*" hidden onChange={(e) => loadFile(e, "sat")} />
-              </label>
-            </div>
           </section>
 
-          {/* 자동 추출 */}
           <section className="side-sec">
             <h3>도로 영역 추출</h3>
-            <p className="sub">공부상 도로 또는 위성사진 색상 기반 추출</p>
-            <div className="row2">
-              <button className="btn" onClick={officialRoad}>
-                공부상 도로 표시
-              </button>
-              <button className={`btn ${pickRoad ? "on" : ""}`} onClick={seedRoad}>
-                위성사진 지점 선택
-              </button>
-            </div>
-            <label className="check">
-              <input type="checkbox" checked={aligned} onChange={(e) => setAligned(e.target.checked)} />
-              지적도와 위성사진의 범위·방향 일치 확인
-            </label>
-            <label className="field">
-              <span>
-                색상 허용 범위 <b>{tol}</b>
-              </span>
-              <input type="range" min={8} max={65} value={tol} onChange={(e) => setTol(+e.target.value)} />
-            </label>
-            <p className={`hint ${roadMsg.error ? "error" : ""}`}>{roadMsg.text}</p>
+            <button className="btn block" onClick={officialRoad}>
+              공부상 도로 표시
+            </button>
           </section>
 
           <section className="side-sec">
@@ -574,11 +510,6 @@ export default function App() {
           </section>
 
           <section className="side-sec">
-            <h3>도면 설명</h3>
-            <textarea rows={3} value={notes} onChange={(e) => setNotes(e.target.value)} placeholder="토지 및 건물 면적, 구조 등 입력" />
-          </section>
-
-          <section className="side-sec">
             <h3>
               편집 객체 <small>{items.length}</small>
             </h3>
@@ -607,18 +538,9 @@ export default function App() {
             ) : (
               <p className="hint">표시된 객체가 없습니다.</p>
             )}
-            <div className="row2">
-              <button className="btn" onClick={clearAll}>
-                전체 삭제
-              </button>
-              <button className="btn" onClick={save}>
-                작업 저장
-              </button>
-            </div>
-            <label className="btn-file">
-              저장 작업 불러오기
-              <input type="file" accept=".json" hidden onChange={restore} />
-            </label>
+            <button className="btn block" onClick={save}>
+              작업 저장
+            </button>
           </section>
         </aside>
 
@@ -640,7 +562,7 @@ export default function App() {
                 개황도 다운로드
               </button>
             </div>
-            <div className={`stage ${pickRoad ? "picking" : ""}`}>
+            <div className="stage">
               <canvas ref={canvas} width={W} height={H} onClick={onCanvasClick} onMouseMove={onCanvasMove} />
             </div>
             <div className="legend">

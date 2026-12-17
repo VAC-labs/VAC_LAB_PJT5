@@ -3,7 +3,9 @@ import { H, W } from "@/lib/geo";
 
 const BASE = "https://api.anthropic.com/v1";
 
-export const hasKey = () => !!process.env.ANTHROPIC_API_KEY;
+/** 환경변수에 섞여 들어간 공백·따옴표·"Bearer " 제거 */
+const apiKey = () => (process.env.ANTHROPIC_API_KEY || "").trim().replace(/^["']|["']$/g, "").replace(/^Bearer\s+/i, "").trim();
+export const hasKey = () => !!apiKey();
 
 export class ApiError extends Error {
   constructor(message: string, public status = 500) {
@@ -62,7 +64,7 @@ async function call(body: unknown): Promise<MessageResponse> {
     method: "POST",
     headers: {
       "content-type": "application/json",
-      "x-api-key": process.env.ANTHROPIC_API_KEY || "",
+      "x-api-key": apiKey(),
       "anthropic-version": "2023-06-01",
     },
     body: JSON.stringify(body),
@@ -77,7 +79,7 @@ async function call(body: unknown): Promise<MessageResponse> {
   if (!res.ok) {
     const msg = json?.error?.message || text.slice(0, 300);
     console.error("Anthropic", res.status, msg);
-    if (res.status === 401) throw new ApiError("Claude API 키가 올바르지 않습니다. 환경변수 ANTHROPIC_API_KEY를 확인하세요.");
+    if (res.status === 401) throw new ApiError(`Claude API 키가 올바르지 않습니다. Vercel 환경변수 ANTHROPIC_API_KEY 값을 확인한 뒤 재배포하세요.`);
     if (res.status === 429) throw new ApiError("Claude API 사용 한도를 초과했습니다. 잠시 후 다시 시도하세요.", 429);
     if (res.status === 529) throw new ApiError("Claude API가 일시적으로 혼잡합니다. 잠시 후 다시 시도하세요.", 503);
     throw new ApiError(`Claude API 요청 실패: ${msg}`, 502);

@@ -66,7 +66,7 @@ a.drawer-item:hover { background: #f3f6fc; }
 a.drawer-item:hover .drawer-arrow { color: var(--blue); transform: translateX(3px); }
 
 /* ── 레이아웃: 왼쪽 편집 사이드바 + 오른쪽 도면 ── */
-.layout { flex: 1; display: grid; grid-template-columns: 320px minmax(0, 1fr); min-height: 0; background: linear-gradient(90deg, #fff 0 319px, var(--line) 319px 320px, var(--bg) 320px); }
+.layout { flex: 1; display: grid; grid-template-columns: 400px minmax(0, 1fr); min-height: 0; background: linear-gradient(90deg, #fff 0 399px, var(--line) 399px 400px, var(--bg) 400px); }
 .side { background: #fff; border-right: 1px solid var(--line); align-self: start; padding: 4px 18px 24px; position: sticky; top: 62px; height: calc(100vh - 62px); overflow: auto; }
 .side-sec { padding: 16px 0; border-bottom: 1px solid var(--line-2); }
 .side-sec:last-child { border-bottom: 0; }
@@ -149,3 +149,11 @@ a.drawer-item:hover .drawer-arrow { color: var(--blue); transform: translateX(3p
 .legend .sw { display: inline-block; width: 22px; height: 11px; border-radius: 2px; }
 .legend small { margin-left: auto; color: #9ca3af; font-size: 11.5px; }
 .sources { margin: 12px 2px 0; font-size: 11.5px; color: #9ca3af; }
+
+/* 사이드바 좌측 상단 작업 메뉴 */
+.hamburger-wrap { position: relative; flex: none; }
+.hamburger { width: 42px; height: 42px; display: grid; place-items: center; border: 1px solid #d1d5db; border-radius: 6px; background: #fff; color: var(--ink-2); cursor: pointer; }
+.hamburger:hover, .hamburger[aria-expanded=true] { background: var(--tint); color: var(--blue); border-color: #c9d7f2; }
+.pop-menu { position: absolute; top: calc(100% + 6px); left: 0; z-index: 40; min-width: 190px; padding: 6px; background: #fff; border: 1px solid var(--line); border-radius: 8px; box-shadow: 0 8px 24px rgba(0,0,0,.12); }
+.pop-item { display: block; padding: 9px 12px; border-radius: 6px; font-size: 13.5px; color: var(--ink-2); cursor: pointer; white-space: nowrap; }
+.pop-item:hover { background: var(--tint); color: var(--blue); }
