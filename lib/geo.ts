@@ -1,6 +1,6 @@
-/** 캔버스 크기 (원본 VAAS와 동일) */
+/** 지적도 캔버스 크기 — A4 세로 시트의 40% 행과 같은 비율 (1200 × 0.4 × 297/210) */
 export const W = 1200;
-export const H = 850;
+export const H = 679;
 
 const R = 6378137;
 

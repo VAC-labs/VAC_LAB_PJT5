@@ -9,7 +9,7 @@ export interface ParcelResponse {
   demo?: boolean;
 }
 
-export type Kind = "parcel" | "road" | "building" | "text";
+export type Kind = "parcel" | "road" | "building" | "extra" | "text";
 export type Shape = "poly" | "rect" | "line" | "mask";
 export type Pt = [number, number];
 
@@ -23,6 +23,8 @@ export interface Item {
   pts: Pt[];
   text?: string;
   font?: number;
+  /** 건물·제시외 내부: 비우기 / 빗금 */
+  fill?: "none" | "hatch";
   /** 위성사진 색상 추출 영역 (x, y, w, h) */
   runs?: [number, number, number, number][];
   source?: string;

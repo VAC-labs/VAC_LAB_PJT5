@@ -5,26 +5,23 @@ import Logo from "./Logo";
 import MenuDrawer from "./MenuDrawer";
 import { HEADER_NOTE } from "@/lib/menu";
 import { H, W, fitView, project, type View } from "@/lib/geo";
-import { COLORS, KIND_LABEL, Sketch, labelPoint, loadImage, type ViewMode } from "@/lib/sketch";
+import { KIND_LABEL, STYLE, Sketch, TEXT_COLOR, labelPoint, loadImage, mainAngle, rotatedRect } from "@/lib/sketch";
 import { buildSatellite } from "@/lib/satellite";
-import type { AiBuildings, Item, Kind, ParcelResponse, Pt, Shape } from "@/lib/types";
+import { renderSheet } from "@/lib/sheet";
+import type { AiBuildings, Item, Kind, ParcelResponse, Pt } from "@/lib/types";
 
 type Msg = { text: string; error?: boolean };
+type DrawKind = Exclude<Kind, "text">;
+type Form = "rect" | "poly";
+type Fill = "none" | "hatch";
 
-const VIEWS: [ViewMode, string][] = [
-  ["cad", "지적도"],
-  ["sat", "위성사진"],
-  ["mix", "중첩"],
-];
-
-function inside(p: Pt, r: Pt[]) {
-  let b = false;
-  for (let i = 0, j = r.length - 1; i < r.length; j = i++) {
-    const a = r[i], z = r[j];
-    if (a[1] > p[1] !== z[1] > p[1] && p[0] < ((z[0] - a[0]) * (p[1] - a[1])) / (z[1] - a[1]) + a[0]) b = !b;
-  }
-  return b;
-}
+const KINDS: DrawKind[] = ["parcel", "road", "building", "extra"];
+const METHOD: Record<DrawKind, string> = {
+  parcel: "빨간색 실선 2px · 다각형",
+  road: "노란색 다각형 · 투명도 80%",
+  building: "파란색 실선 2px",
+  extra: "파란색 점선 2px",
+};
 
 function saveFile(href: string, name: string) {
   const a = document.createElement("a");
@@ -33,58 +30,85 @@ function saveFile(href: string, name: string) {
   a.click();
 }
 
+/** 방위 표시 (시트 첫 번째 행) */
+function NorthArrow() {
+  return (
+    <svg className="north" viewBox="0 0 40 64" aria-label="북쪽">
+      <text x="20" y="15" textAnchor="middle" fontSize="15" fontWeight="700" fill="#3e3a39">
+        N
+      </text>
+      <path d="M20 21 L31 58 L20 50 L9 58 Z" fill="#fff" stroke="#3e3a39" strokeWidth="1.6" strokeLinejoin="round" />
+      <path d="M20 21 L20 50 L9 58 Z" fill="#3e3a39" />
+    </svg>
+  );
+}
+
 export default function App() {
   const [menuOpen, setMenuOpen] = useState(false);
   const canvas = useRef<HTMLCanvasElement>(null);
   const sk = useRef<Sketch | null>(null);
+  const viewRef = useRef<View | null>(null);
   const [, setTick] = useState(0);
   const refresh = useCallback(() => setTick((t) => t + 1), []);
 
   // 주소·상태
   const [address, setAddress] = useState("");
   const [found, setFound] = useState<{ address: string; demo?: boolean } | null>(null);
-  /** 오류·주의만 표시 (조회 완료 문구 없음) */
+  /** 오류·주의만 표시 */
   const [status, setStatus] = useState<Msg>({ text: "" });
-  const [loadMenu, setLoadMenu] = useState(false);
   const [busy, setBusy] = useState(false);
+  const [loadMenu, setLoadMenu] = useState(false);
 
-  // 편집 도구 (원본 기본값)
-  const [kind, setKind] = useState<Kind>("building");
-  const [shape, setShape] = useState<Shape>("poly");
-  const [color, setColor] = useState<string>(COLORS.building);
-  const [width, setWidth] = useState(4);
-  const [opacity, setOpacity] = useState(100);
+  // 도면 편집
+  const [kind, setKind] = useState<DrawKind>("building");
+  const [form, setForm] = useState<Form>("rect");
+  const [fill, setFill] = useState<Fill>("none");
+  const [angle, setAngle] = useState(0);
   const [label, setLabel] = useState("");
   const [font, setFont] = useState(22);
-  const [view, setView] = useState<ViewMode>("cad");
+  const [textMode, setTextMode] = useState(false);
+
+  // 시트 텍스트 박스
+  const [memo, setMemo] = useState("");
 
   // Claude 건물 추출
   const [aiBusy, setAiBusy] = useState(false);
   const [aiMsg, setAiMsg] = useState<Msg>({ text: "" });
 
-  const style = useRef<() => Omit<Item, "pts">>(() => ({ kind, shape, color, width, alpha: 1 }));
-  style.current = () => ({ kind, shape, color, width, alpha: opacity / 100, text: label, font });
+  /** 지금 그리는 도형의 모양 (본건·도로는 다각형 고정) */
+  const shapeOf = (k: DrawKind): Form => (k === "building" || k === "extra" ? form : "poly");
+
+  const toItem = useRef<(pts: Pt[], done?: boolean) => Item | null>(() => null);
+  toItem.current = (pts, done) => {
+    const st = STYLE[kind];
+    const base = { kind, color: st.color, width: st.width, alpha: st.alpha } as const;
+    const boxy = kind === "building" || kind === "extra";
+    if (shapeOf(kind) === "rect") {
+      if (pts.length < 2) return null;
+      return { ...base, shape: "poly", pts: rotatedRect(pts[0], pts[pts.length - 1], angle), fill: boxy ? fill : undefined };
+    }
+    return { ...base, shape: "poly", pts, fill: boxy ? fill : undefined, preview: !done };
+  };
 
   const render = useCallback(() => {
     const s = sk.current;
     if (!s) return;
-    s.render((pts) => ({ ...style.current(), pts }));
+    s.render((pts) => toItem.current(pts));
     refresh();
   }, [refresh]);
 
   useEffect(() => {
     if (!canvas.current) return;
-    sk.current = new Sketch(canvas.current, refresh);
+    sk.current = new Sketch(canvas.current);
     render();
     document.fonts?.ready.then(render);
-  }, [render, refresh]);
+  }, [render]);
 
-  useEffect(() => {
-    if (sk.current) (sk.current.view = view), render();
-  }, [view, render]);
+  // 각도·모양을 바꾸면 그리던 미리보기도 바로 반영
+  useEffect(render, [kind, form, fill, angle, render]);
 
   const s = sk.current;
-  const items = s?.items ?? [];
+  const hasExtra = !!s?.items.some((o) => o.kind === "extra");
 
   /* ── 주소 조회 ── */
   const lookup = async () => {
@@ -98,72 +122,58 @@ export default function App() {
       const data = (await res.json()) as ParcelResponse & { error?: string };
       if (!res.ok) throw new Error(data.error || "필지 조회 실패");
       const v: View = fitView(data.target.rings);
+      viewRef.current = v;
       const proj = (r: [number, number][]) => r.map(([lon, lat]) => project(v, lon, lat));
-      s.resetLayers();
-      s.imgs = {};
+      s.pts = [];
+      s.cursor = null;
+      s.sat = null;
       s.mpp = v.mpp;
       s.base = data.parcels.map((p) => ({ jibun: p.jibun, rings: p.rings.map(proj), target: p.pnu === data.target.pnu }));
-      s.items = data.target.rings.map((r) => ({
-        kind: "parcel" as const,
-        shape: "poly" as const,
-        color: COLORS.parcel,
-        width: 4,
-        alpha: 1,
-        pts: proj(r),
-      }));
+      s.items = data.target.rings.map((r) => ({ kind: "parcel" as const, shape: "poly" as const, ...STYLE.parcel, pts: proj(r) }));
       // 공부상 도로: 지번 끝이 "도"(지목 도로)
       s.roadCandidates = data.parcels
         .filter((p) => /도$/.test(p.jibun.trim()))
         .flatMap((p) =>
-          p.rings.map((r) => ({
-            kind: "road" as const,
-            shape: "poly" as const,
-            color: COLORS.road,
-            width: 4,
-            alpha: 0.5,
-            pts: proj(r),
-            source: "공부상 도로",
-          }))
+          p.rings.map((r) => ({ kind: "road" as const, shape: "poly" as const, ...STYLE.road, pts: proj(r), source: "공부상 도로" }))
         );
+      const parcel = s.items[0]?.pts;
+      if (parcel) setAngle(mainAngle(parcel));
       setFound({ address: data.address, demo: data.demo });
-      setAddress(data.address); // 검색창을 전체 지번 주소로
-      setView("cad");
-      s.view = "cad";
+      setAddress(data.address);
+      setAiMsg({ text: "" });
       render();
       if (data.demo) {
         setStatus({ text: "API 키가 없어 예시 필지를 표시했습니다 (실제 지적자료 아님)." });
         return;
       }
-      try {
-        const sat = await buildSatellite(v);
-        s.imgs.sat = sat.image;
-        render();
-        if (sat.missing) setStatus({ text: `위성사진 타일 ${sat.missing}/${sat.total}장을 받지 못했습니다.`, error: true });
-      } catch (e) {
-        setStatus({ text: e instanceof Error ? e.message : "위성사진을 불러오지 못했습니다.", error: true });
-      }
+      // 위성사진은 AI 건물 추출용으로만 미리 받아 둠
+      buildSatellite(v)
+        .then((sat) => {
+          s.sat = sat.image;
+        })
+        .catch(() => {
+          /* 건물 추출 시 다시 시도 */
+        });
     } catch (e) {
-      setStatus({ text: `API 조회 실패: ${e instanceof Error ? e.message : e} · 등록 도메인 및 인증키 확인 필요`, error: true });
+      setStatus({ text: `조회 실패: ${e instanceof Error ? e.message : e}`, error: true });
     } finally {
       setBusy(false);
     }
   };
 
-  /* ── 도구 ── */
-  const pickTool = (k: Kind) => {
+  /* ── 그리기 ── */
+  const pickKind = (k: DrawKind) => {
     if (!s) return;
     s.pts = [];
+    setTextMode(false);
     setKind(k);
-    setColor(COLORS[k]);
-    setOpacity(k === "road" ? 50 : 100);
-    setShape("poly");
-    setTimeout(render);
   };
 
   const finish = () => {
     if (!s) return;
-    if (s.pts.length < (shape === "poly" ? 3 : 2)) return;
-    s.items.push({ ...style.current(), pts: [...s.pts] });
+    if (s.pts.length < (shapeOf(kind) === "poly" ? 3 : 2)) return;
+    const it = toItem.current([...s.pts], true);
+    if (it) s.items.push(it);
     s.pts = [];
     s.cursor = null;
     render();
@@ -178,23 +188,30 @@ export default function App() {
 
   const onCanvasClick = (e: React.MouseEvent) => {
     if (!s) return;
+    if (e.detail > 1) return; // 더블클릭의 두 번째 클릭은 무시
     const p = s.point(e);
     if (p[0] < 0 || p[0] > W || p[1] < 0 || p[1] > H) return;
-    if (kind === "text") {
-      if (!label.trim()) return alert("텍스트를 입력해주세요.");
-      s.items.push({ ...style.current(), pts: [p] });
+    if (textMode) {
+      if (!label.trim()) return alert("텍스트 내용을 입력해주세요.");
+      s.items.push({ kind: "text", shape: "poly", color: TEXT_COLOR, width: 1, alpha: 1, pts: [p], text: label.trim(), font });
+      setTextMode(false);
       render();
       return;
     }
+    // 다각형: 첫 점 근처를 다시 누르면 닫기
+    if (shapeOf(kind) === "poly" && s.pts.length >= 3 && Math.hypot(p[0] - s.pts[0][0], p[1] - s.pts[0][1]) < 14) {
+      finish();
+      return;
+    }
     s.pts.push(p);
-    if (shape !== "poly" && s.pts.length === 2) finish();
+    if (shapeOf(kind) === "rect" && s.pts.length === 2) finish();
     else render();
   };
 
   const onCanvasMove = (e: React.MouseEvent) => {
     if (!s) return;
     s.cursor = s.point(e);
-    if (s.pts.length) s.render((pts) => ({ ...style.current(), pts }));
+    if (s.pts.length) s.render((pts) => toItem.current(pts));
   };
 
   // 작업 메뉴 바깥 클릭 시 닫기
@@ -207,13 +224,13 @@ export default function App() {
     return () => document.removeEventListener("mousedown", close);
   }, [loadMenu]);
 
-  // Enter = 도형 완료, Esc = 그리기 취소, Ctrl+Z = 실행 취소
+  // Enter = 다각형 완료, Esc = 그리기 취소, Ctrl+Z = 실행 취소
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
       const t = e.target as HTMLElement;
       if (/INPUT|TEXTAREA|SELECT/.test(t.tagName)) return;
       if (e.key === "Enter") finish();
-      else if (e.key === "Escape" && s) (s.pts = []), (s.cursor = null), render();
+      else if (e.key === "Escape" && s) (s.pts = []), (s.cursor = null), setTextMode(false), render();
       else if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "z") (e.preventDefault(), undo());
     };
     window.addEventListener("keydown", onKey);
@@ -223,7 +240,7 @@ export default function App() {
   /* ── 공부상 도로 ── */
   const officialRoad = () => {
     if (!s) return;
-    if (!s.roadCandidates.length) return alert("조회된 도로 필지가 없습니다. 주소 조회 및 지목을 확인하세요.");
+    if (!s.roadCandidates.length) return alert("조회된 도로 필지가 없습니다. 먼저 주소를 조회해주세요.");
     s.items = s.items.filter((o) => o.source !== "공부상 도로");
     s.items.unshift(...s.roadCandidates);
     render();
@@ -231,19 +248,23 @@ export default function App() {
 
   /* ── Claude 건물 추출 ── */
   const aiExtract = async () => {
-    if (!s?.imgs.sat) return alert("위성사진이 필요합니다. 주소를 조회하거나 위성사진을 불러오세요.");
-    const parcel = s.items.filter((o) => o.kind === "parcel" && o.shape === "poly");
-    if (!parcel.length) return alert("본건 경계가 없습니다. 주소를 조회하거나 [본건] 도구로 경계를 그려주세요.");
+    if (!s?.base) return alert("먼저 주소를 조회해주세요.");
+    const parcel = s.items.filter((o) => o.kind === "parcel" && o.pts.length > 2);
+    if (!parcel.length) return alert("본건 경계가 없습니다.");
     setAiBusy(true);
     setAiMsg({ text: "Claude가 위성사진에서 건물 외곽선을 찾는 중… (20~40초)" });
     try {
+      if (!s.sat) {
+        if (found?.demo) throw new Error("예시 필지에서는 위성사진이 없어 건물 추출을 할 수 없습니다.");
+        // 조회 때 받아 둔 위성사진이 없으면 다시 받기
+        if (!viewRef.current) throw new Error("위성사진이 없습니다. 주소를 다시 조회해주세요.");
+        s.sat = (await buildSatellite(viewRef.current)).image;
+      }
       const cv = document.createElement("canvas");
       cv.width = W;
       cv.height = H;
       const g = cv.getContext("2d")!;
-      const im = s.imgs.sat;
-      const sc = Math.min(W / im.width, H / im.height);
-      g.drawImage(im, (W - im.width * sc) / 2, (H - im.height * sc) / 2, im.width * sc, im.height * sc);
+      g.drawImage(s.sat, 0, 0, W, H);
       g.strokeStyle = "#ff0000";
       g.lineWidth = 3;
       for (const o of parcel) {
@@ -261,9 +282,9 @@ export default function App() {
       if (!res.ok) throw new Error(data.error || "추출 실패");
       s.items = s.items.filter((o) => o.source !== "Claude 추출");
       for (const b of data.buildings) {
-        s.items.push({ kind: "building", shape: "poly", color: COLORS.building, width: 4, alpha: 1, pts: b.points, source: "Claude 추출" });
+        s.items.push({ kind: "building", shape: "poly", ...STYLE.building, pts: b.points, fill: "none", source: "Claude 추출" });
         const [x, y] = labelPoint(b.points);
-        s.items.push({ kind: "text", shape: "poly", color: COLORS.text, width: 4, alpha: 1, pts: [[x - 40, y + 8]], text: b.label, font: 22, source: "Claude 추출" });
+        s.items.push({ kind: "text", shape: "poly", color: TEXT_COLOR, width: 1, alpha: 1, pts: [[x - 40, y + 8]], text: b.label, font: 22, source: "Claude 추출" });
       }
       render();
       setAiMsg({
@@ -277,18 +298,22 @@ export default function App() {
     }
   };
 
-  /* ── 저장 / 불러오기 ── */
+  /* ── 도면 저장 / 불러오기 ── */
   const save = () => {
     if (!s) return;
     const data = {
+      version: 2,
+      canvas: [W, H],
       address,
+      memo,
       items: s.items,
       roadCandidates: s.roadCandidates,
       base: s.base,
       mpp: s.mpp,
-      images: Object.fromEntries(Object.entries(s.imgs).map(([k, v]) => [k, v!.src])),
+      images: s.sat ? { sat: s.sat.src } : {},
     };
-    saveFile(URL.createObjectURL(new Blob([JSON.stringify(data)], { type: "application/json" })), "VAAS_개황도.json");
+    const name = (found?.address || "도면").replace(/[^\p{L}\p{N} ._-]/gu, "").trim();
+    saveFile(URL.createObjectURL(new Blob([JSON.stringify(data)], { type: "application/json" })), `개황도_${name}.json`);
   };
 
   const restore = async (e: React.ChangeEvent<HTMLInputElement>) => {
@@ -298,78 +323,45 @@ export default function App() {
     try {
       const d = JSON.parse(await f.text());
       setAddress(d.address || "");
-      s.resetLayers();
+      setMemo(d.memo || d.notes || "");
+      s.pts = [];
+      s.cursor = null;
       s.items = d.items || [];
       s.roadCandidates = d.roadCandidates || [];
       s.base = d.base || null;
       s.mpp = d.mpp || null;
-      s.imgs = {};
-      for (const [k, v] of Object.entries(d.images || {})) s.imgs[k as "cad" | "sat"] = await loadImage(String(v));
-      setFound(null);
+      s.sat = d.images?.sat ? await loadImage(String(d.images.sat)) : null;
+      viewRef.current = null;
+      setFound(d.address ? { address: d.address } : null);
       setLoadMenu(false);
-      setView("cad");
-      s.view = "cad";
+      setStatus(d.canvas?.[1] && d.canvas[1] !== H ? { text: "이전 형식의 파일이라 도면 범위가 조금 다를 수 있습니다." } : { text: "" });
       render();
-      setStatus({ text: "" });
     } catch {
       alert("파일을 읽을 수 없습니다.");
     }
   };
 
-  /* ── 다운로드 (원본: 지적도 화면 기준) ── */
-  const download = (report: boolean) => {
+  /* ── 내보내기 ── */
+  const exportImage = () => {
     if (!s || !canvas.current) return;
-    if (s.pts.length) return alert("도형을 먼저 완료해주세요.");
-    if (!s.hasCad() && !confirm("실제 지적도가 없는 예시 도면입니다. 다운로드하시겠습니까?")) return;
-    const old = s.view;
-    s.view = "cad";
+    if (s.pts.length) return alert("그리던 도형을 먼저 완료해주세요.");
     s.render();
-    const c = canvas.current;
-    if (!report) saveFile(c.toDataURL(), "지적및건물개황도.png");
-    else {
-      const out = document.createElement("canvas");
-      out.width = 1400;
-      out.height = 1980;
-      const x = out.getContext("2d")!;
-      const ff = "Pretendard, sans-serif";
-      x.fillStyle = "#fff";
-      x.fillRect(0, 0, 1400, 1980);
-      x.fillStyle = "#3e3a39";
-      x.textAlign = "center";
-      x.font = `bold 48px ${ff}`;
-      x.fillText("지적 및 건물개황도", 700, 150);
-      x.fillStyle = "#1362fb";
-      x.fillRect(90, 190, 1220, 8);
-      x.fillStyle = "#3e3a39";
-      x.font = `28px ${ff}`;
-      x.fillText(found?.address || address, 700, 265);
-      x.strokeStyle = "#d1d5db";
-      x.lineWidth = 2;
-      x.strokeRect(100, 330, 1200, 850);
-      x.drawImage(c, 100, 330, 1200, 850);
-      x.textAlign = "left";
-      (
-        [
-          ["#ed2224", "본건"],
-          ["#1362fb", "건물"],
-          ["#e5dc00", "도로"],
-        ] as const
-      ).forEach(([co, t], i) => {
-        x.strokeStyle = co;
-        x.lineWidth = 6;
-        x.strokeRect(160 + i * 350, 1730, 90, 24);
-        x.fillText(t, 270 + i * 350, 1755);
-      });
-      x.font = `20px ${ff}`;
-      x.fillStyle = "#8b919a";
-      x.fillText("원자료 및 표시 위치 확인 필요", 100, 1880);
-      x.textAlign = "right";
-      x.fillText("밸류맵감정평가법인", 1300, 1880);
-      saveFile(out.toDataURL(), "지적및건물개황도_보고서.png");
-    }
-    s.view = old;
+    const out = renderSheet(canvas.current, memo, hasExtra);
     render();
+    saveFile(out.toDataURL("image/png"), `지적및건물개황도_${(found?.address || "").replace(/[^\p{L}\p{N} ._-]/gu, "").trim() || "도면"}.png`);
   };
+
+  const exportPdf = () => {
+    if (!s) return;
+    if (s.pts.length) return alert("그리던 도형을 먼저 완료해주세요.");
+    s.render();
+    setTimeout(() => {
+      window.print();
+      render();
+    }, 50);
+  };
+
+  const boxy = kind === "building" || kind === "extra";
 
   return (
     <div className="app">
@@ -389,12 +381,7 @@ export default function App() {
           <section className="side-sec">
             <div className="searchbar">
               <div className="hamburger-wrap">
-                <button
-                  className="hamburger"
-                  aria-label="작업 메뉴"
-                  aria-expanded={loadMenu}
-                  onClick={() => setLoadMenu((v) => !v)}
-                >
+                <button className="hamburger" aria-label="작업 메뉴" aria-expanded={loadMenu} onClick={() => setLoadMenu((v) => !v)}>
                   <svg width="18" height="18" viewBox="0 0 24 24" aria-hidden="true">
                     <path d="M4 7h16M4 12h16M4 17h16" stroke="currentColor" strokeWidth="2" strokeLinecap="round" />
                   </svg>
@@ -430,160 +417,195 @@ export default function App() {
             )}
           </section>
 
+          {/* 1. 도로 표시 */}
           <section className="side-sec">
-            <h3>도로 영역 추출</h3>
+            <h3>도로 표시</h3>
             <button className="btn block" onClick={officialRoad}>
               공부상 도로 표시
             </button>
           </section>
 
+          {/* 2. 건물 표시 */}
           <section className="side-sec">
             <h3>
-              건물 외곽 추출 <span className="ai-tag">Claude</span>
+              건물 표시 <span className="ai-tag">Claude</span>
             </h3>
-            <p className="sub">위성사진에서 본건 필지 안 건물 지붕선을 찾아 [건물] 도형으로 추가합니다.</p>
             <button className="btn block" onClick={aiExtract} disabled={aiBusy}>
               {aiBusy ? "추출 중…" : "AI 건물 추출"}
             </button>
             {aiMsg.text && <p className={`hint ${aiMsg.error ? "error" : ""}`}>{aiMsg.text}</p>}
           </section>
 
-          {/* 도면 편집 */}
+          {/* 3. 도면 편집 */}
           <section className="side-sec">
             <h3>도면 편집</h3>
-            <div className="tools" role="group" aria-label="그리기 대상">
-              {(Object.keys(KIND_LABEL) as Kind[]).map((k) => (
-                <button key={k} className={kind === k ? "on" : ""} onClick={() => pickTool(k)}>
-                  <i style={{ background: COLORS[k] }} />
-                  {KIND_LABEL[k]}
-                </button>
-              ))}
+
+            <div className="field">
+              <span className="label">항목</span>
+              <div className="tools" role="group" aria-label="항목 선택">
+                {KINDS.map((k) => (
+                  <button key={k} className={kind === k && !textMode ? "on" : ""} onClick={() => pickKind(k)}>
+                    <i className={`kind-sw ${k}`} />
+                    {KIND_LABEL[k]}
+                  </button>
+                ))}
+              </div>
+              <p className="method">{METHOD[kind]}</p>
             </div>
-            <label className="field">
-              <span>도형 · 색 · 선 굵기</span>
-              <div className="row3">
-                <select value={shape} onChange={(e) => setShape(e.target.value as Shape)}>
-                  <option value="poly">다각형</option>
-                  <option value="rect">사각형</option>
-                  <option value="line">선</option>
-                </select>
-                <input type="color" value={color} onChange={(e) => setColor(e.target.value)} />
-                <select value={width} onChange={(e) => setWidth(+e.target.value)}>
-                  {[2, 4, 6, 8].map((v) => (
+
+            {boxy && (
+              <>
+                <div className="field">
+                  <span className="label">모양</span>
+                  <div className="seg2" role="group" aria-label="모양">
+                    <button className={form === "rect" ? "on" : ""} onClick={() => setForm("rect")}>
+                      사각형
+                    </button>
+                    <button className={form === "poly" ? "on" : ""} onClick={() => setForm("poly")}>
+                      다각형
+                    </button>
+                  </div>
+                </div>
+                <div className="field">
+                  <span className="label">내부</span>
+                  <div className="seg2" role="group" aria-label="내부">
+                    <button className={fill === "none" ? "on" : ""} onClick={() => setFill("none")}>
+                      비우기
+                    </button>
+                    <button className={fill === "hatch" ? "on" : ""} onClick={() => setFill("hatch")}>
+                      채우기(빗금)
+                    </button>
+                  </div>
+                </div>
+                <div className={`field ${form === "poly" ? "disabled" : ""}`}>
+                  <span className="label">
+                    각도 <b>{angle}°</b>
+                  </span>
+                  <div className="angle-row">
+                    <input
+                      type="range"
+                      min={-90}
+                      max={90}
+                      value={angle}
+                      disabled={form === "poly"}
+                      onChange={(e) => setAngle(+e.target.value)}
+                      aria-label="각도"
+                    />
+                    <input
+                      type="number"
+                      min={-90}
+                      max={90}
+                      value={angle}
+                      disabled={form === "poly"}
+                      onChange={(e) => setAngle(Math.max(-90, Math.min(90, Math.round(+e.target.value || 0))))}
+                      aria-label="각도 직접 입력"
+                    />
+                    <button
+                      className="btn"
+                      disabled={form === "poly"}
+                      onClick={() => {
+                        const p = s?.items.find((o) => o.kind === "parcel")?.pts;
+                        if (!p) return alert("본건 경계가 없습니다.");
+                        setAngle(mainAngle(p));
+                      }}
+                    >
+                      본건 방향
+                    </button>
+                  </div>
+                </div>
+              </>
+            )}
+
+            <div className="field">
+              <span className="label">텍스트 삽입</span>
+              <div className="row-text">
+                <input value={label} onChange={(e) => setLabel(e.target.value)} placeholder="내용 (예: 건물(가))" aria-label="텍스트 내용" />
+                <select value={font} onChange={(e) => setFont(+e.target.value)} aria-label="텍스트 크기">
+                  {[16, 22, 28, 36].map((v) => (
                     <option key={v} value={v}>
                       {v}px
                     </option>
                   ))}
                 </select>
+                <button
+                  className={`btn ${textMode ? "on" : ""}`}
+                  onClick={() => {
+                    if (!label.trim()) return alert("텍스트 내용을 입력해주세요.");
+                    if (s) s.pts = [];
+                    setTextMode((v) => !v);
+                  }}
+                >
+                  {textMode ? "위치 클릭" : "넣기"}
+                </button>
               </div>
-            </label>
-            <label className="field">
-              <span>
-                투명도 <b>{opacity}%</b>
-              </span>
-              <input type="range" min={10} max={100} value={opacity} onChange={(e) => setOpacity(+e.target.value)} />
-            </label>
-            <label className="field">
-              <span>텍스트 내용 / 크기</span>
-              <div className="row-text">
-                <input value={label} onChange={(e) => setLabel(e.target.value)} placeholder="예: 건물(가)" />
-                <select value={font} onChange={(e) => setFont(+e.target.value)}>
-                  {[16, 22, 28, 36].map((v) => (
-                    <option key={v} value={v}>
-                      {v}
-                    </option>
-                  ))}
-                </select>
-              </div>
-            </label>
-            <div className="row2">
-              <button className="btn" onClick={finish}>
-                도형 완료
-              </button>
-              <button className="btn" onClick={undo}>
-                실행 취소
-              </button>
             </div>
+
             <p className="hint">
-              다각형은 꼭짓점을 순서대로 클릭한 후 완료(Enter). 사각형과 선은 시작점·끝점을 클릭합니다. 텍스트는 위치를 클릭합니다.
+              {textMode
+                ? "도면에서 텍스트를 넣을 위치를 클릭하세요."
+                : shapeOf(kind) === "rect"
+                  ? "도면에서 사각형의 대각선 두 꼭짓점을 차례로 클릭합니다. 각도만큼 기울어진 사각형이 그려집니다."
+                  : "꼭짓점을 차례로 클릭하고, 첫 점을 다시 누르거나 Enter로 완료합니다. Esc는 취소."}
             </p>
           </section>
 
-          <section className="side-sec">
-            <h3>
-              편집 객체 <small>{items.length}</small>
-            </h3>
-            {items.length > 0 ? (
-              <ol className="objects">
-                {items.map((o, i) => (
-                  <li key={i}>
-                    <i style={{ background: o.color }} />
-                    <span>
-                      {KIND_LABEL[o.kind]}
-                      {o.kind === "text" ? ` ${o.text}` : ""}
-                      {o.source && <small>{o.source}</small>}
-                    </span>
-                    <button
-                      onClick={() => {
-                        s!.items.splice(i, 1);
-                        render();
-                      }}
-                      aria-label="삭제"
-                    >
-                      ×
-                    </button>
-                  </li>
-                ))}
-              </ol>
-            ) : (
-              <p className="hint">표시된 객체가 없습니다.</p>
-            )}
-            <button className="btn block" onClick={save}>
-              작업 저장
-            </button>
+          {/* 4. 실행 취소 / 도면 저장 */}
+          <section className="side-sec side-foot">
+            <div className="row2">
+              <button className="btn" onClick={undo}>
+                실행 취소
+              </button>
+              <button className="btn" onClick={save}>
+                도면 저장
+              </button>
+            </div>
           </section>
         </aside>
 
         <main className="workspace">
-          <section className="card sheet">
-            <div className="sheet-head">
-              <div className="map-seg" role="group" aria-label="배경">
-                {VIEWS.map(([k, t]) => (
-                  <button key={k} className={view === k ? "on" : ""} onClick={() => setView(k)}>
-                    {t}
-                  </button>
-                ))}
+          <div className="a4" id="sheet">
+            <div className="a4-row r-north">
+              <NorthArrow />
+            </div>
+            <div className="a4-row r-map">
+              <canvas ref={canvas} width={W} height={H} onClick={onCanvasClick} onDoubleClick={finish} onMouseMove={onCanvasMove} />
+            </div>
+            <div className="a4-row r-text">
+              <textarea value={memo} onChange={(e) => setMemo(e.target.value)} placeholder="내용을 입력하세요." aria-label="도면 설명" />
+              <div className="memo-print">{memo}</div>
+            </div>
+            <div className="a4-row r-legend">
+              <div className="legend-head">범례</div>
+              <div className="legend-items">
+                <span>
+                  <i className="lg lg-line" style={{ ["--c" as string]: "#ed2224" }} />
+                  본건
+                </span>
+                <span>
+                  <i className="lg lg-line" style={{ ["--c" as string]: "#1362fb" }} />
+                  건물
+                </span>
+                {hasExtra && (
+                  <span>
+                    <i className="lg lg-dash" />
+                    제시외
+                  </span>
+                )}
+                <span>
+                  <i className="lg lg-fill" />
+                  도로
+                </span>
               </div>
-              <span className="sheet-addr">{found?.address || ""}</span>
-              <button className="btn-pdf" onClick={() => download(false)}>
-                도면 PNG
-              </button>
-              <button className="btn-primary" onClick={() => download(true)}>
-                개황도 다운로드
-              </button>
             </div>
-            <div className="stage">
-              <canvas ref={canvas} width={W} height={H} onClick={onCanvasClick} onMouseMove={onCanvasMove} />
-            </div>
-            <div className="legend">
-              <span>
-                <i className="sw" style={{ border: "2px solid #ed2224" }} />
-                본건
-              </span>
-              <span>
-                <i className="sw" style={{ border: "2px solid #1362fb" }} />
-                건물
-              </span>
-              <span>
-                <i className="sw" style={{ background: "#ffff0080" }} />
-                도로
-              </span>
-              <small>실제 경계 및 도로는 원자료 확인 필요</small>
-            </div>
-          </section>
-          <p className="sources">
-            출처: 연속지적도·위성영상 브이월드(국토교통부) · 주소 검색 카카오 로컬 · 건물 외곽 추출 Claude(Anthropic)
-          </p>
+          </div>
+          <div className="sheet-actions">
+            <button className="btn-pdf" onClick={exportImage}>
+              이미지(PNG) 다운로드
+            </button>
+            <button className="btn-primary" onClick={exportPdf}>
+              PDF 다운로드
+            </button>
+          </div>
         </main>
       </div>
     </div>
