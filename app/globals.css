@@ -516,7 +516,7 @@ a.drawer-item:hover .drawer-arrow { color: var(--blue); transform: translateX(3p
 
 /* 추가 양식: 방위 왼쪽 여백의 회전 각도 입력칸 (인쇄 안 됨) */
 .north .north, .r-north .north { transform-origin: 50% 50%; transition: transform .15s; }
-.north-deg { left: calc(30 * var(--u) - 5px); top: calc((258 + 720 * 5 / 95) * var(--u)); transform: translateY(-50%); display: flex; align-items: center; gap: 1px; }
+.north-deg { left: calc(30 * var(--u) - 8px); top: calc((258 + 720 * 5 / 95) * var(--u)); transform: translateY(-50%); display: flex; align-items: center; gap: 1px; }
 .north-deg input { width: calc(38 * var(--u)); min-width: 30px; height: 22px; padding: 0 3px; border: 1px solid #d1d5db; border-radius: 4px; background: #fff; font: inherit; font-size: 11px; text-align: right; color: var(--ink); }
 .north-deg input:focus { outline: none; border-color: var(--blue); box-shadow: 0 0 0 2px rgba(21,101,245,.15); }
 .north-deg input::placeholder { color: #c4c9d1; }
