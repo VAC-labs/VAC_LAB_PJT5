@@ -26,6 +26,8 @@ interface Cell {
 interface ExtraPage {
   layout: Layout | null;
   cells: Cell[];
+  /** 방위 회전 각도(도, 시계 방향) */
+  north?: number;
 }
 const cellCount = (l: Layout) => (l === "1x2" ? 2 : 4);
 
@@ -167,9 +169,9 @@ function Swatch({ k }: { k: LegendKey }) {
 }
 
 /** 방위 표시 (시트 첫 번째 행) */
-function NorthArrow() {
+function NorthArrow({ deg = 0 }: { deg?: number }) {
   return (
-    <svg className="north" viewBox="0 0 40 64" aria-label="북쪽">
+    <svg className="north" viewBox="0 0 40 64" aria-label="북쪽" style={deg ? { transform: `rotate(${deg}deg)` } : undefined}>
       <text x="20" y="15" textAnchor="middle" fontSize="15" fontWeight="700" fill="#3e3a39">
         N
       </text>
@@ -902,7 +904,7 @@ export default function App() {
       <div className={`a4 extra-box ${p.layout ? `lay-${p.layout}` : "lay-none"}`}>
         {/* 방위: 첫 양식과 같은 자리, 이미지 위에 */}
         <div className="a4-row r-north north-overlay" aria-hidden="true">
-          <NorthArrow />
+          <NorthArrow deg={p.north ?? 0} />
         </div>
         {!p.layout ? (
           <div className="layout-pick">
@@ -977,6 +979,21 @@ export default function App() {
           ))
         )}
       </div>
+      <label className="north-deg" title="방위 회전 각도 (시계 방향, 도)">
+        <input
+          type="text"
+          inputMode="decimal"
+          value={p.north === undefined ? "" : String(p.north)}
+          placeholder="0"
+          aria-label="방위 회전 각도"
+          onChange={(e) => {
+            const v = e.target.value.replace(/[^\d.-]/g, "");
+            const n = v === "" || v === "-" ? undefined : Number(v);
+            updatePage(i, (pg) => ({ ...pg, north: n === undefined || Number.isNaN(n) ? undefined : Math.max(-360, Math.min(360, n)) }));
+          }}
+        />
+        <span>°</span>
+      </label>
       <div className="page-bar bottom" />
       <div className="page-tools">
         {p.layout && (
