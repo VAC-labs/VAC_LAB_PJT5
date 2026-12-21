@@ -900,6 +900,10 @@ export default function App() {
     <div className="page" key={i}>
       {pageHead}
       <div className={`a4 extra-box ${p.layout ? `lay-${p.layout}` : "lay-none"}`}>
+        {/* 방위: 첫 양식과 같은 자리, 이미지 위에 */}
+        <div className="a4-row r-north north-overlay" aria-hidden="true">
+          <NorthArrow />
+        </div>
         {!p.layout ? (
           <div className="layout-pick">
             <strong>레이아웃을 고르세요</strong>
